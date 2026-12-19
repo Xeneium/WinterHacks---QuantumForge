@@ -63,11 +63,11 @@ const CinematicHallPage: React.FC<Props> = ({
             <Sparkles className="h-5 w-5 text-[#b97d2e]" />
             <h2 className="font-serif text-2xl font-semibold tracking-tight lg:text-3xl">3D Hall Preview</h2>
           </div>
-          <p className="mt-1 text-xs text-[#5f6570]">Explore the winter hall. Select any table or chair to see its guests and seating details.</p>
+          <p className="mt-1 text-xs text-[#5f6570]">Step inside the winter hall. Click any table or chair to inspect guests, or switch to the 2D Seating Plan to move guests and handle late RSVPs.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-2 rounded-lg bg-[#f3dfbc] px-3.5 py-2 text-xs font-semibold text-[#6d431a]"><Compass className="h-4 w-4" /> Perspective</span>
-          <button type="button" onClick={onGo2D} className="inline-flex items-center gap-2 rounded-lg border border-[#e4d4bb] bg-white px-3.5 py-2 text-xs font-semibold hover:bg-[#fbf1e3]"><Layers className="h-4 w-4" /> 2D plan</button>
+          <button type="button" onClick={onGo2D} className="inline-flex items-center gap-2 rounded-lg border border-[#e4d4bb] bg-[#0F1B33] text-[#FEFCF9] px-3.5 py-2 text-xs font-semibold hover:bg-[#1B2A4A]"><Layers className="h-4 w-4" /> Go to 2D Plan &amp; Move Guests</button>
           <button type="button" onClick={() => setViewKey((key) => key + 1)} className="inline-flex items-center gap-2 rounded-lg border border-[#e4d4bb] bg-white px-3.5 py-2 text-xs font-semibold hover:bg-[#fbf1e3]"><RotateCcw className="h-4 w-4" /> Reset view</button>
         </div>
       </div>

@@ -1,17 +1,22 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Accessibility,
+  ArrowRight,
   CheckCircle2,
   Flame,
   Info,
   Lock,
   Plus,
   Search,
+  SlidersHorizontal,
   Upload,
   UserPlus,
+  Users,
 } from "lucide-react";
 import { Guest, KeepApartRule, SeatingPlan, SeatingProblem, TableDerived } from "../generated/types";
 import { formatTableLabel } from "../lib/hallData";
+import { cn } from "../lib/utils";
+import { RulesView } from "./RulesView";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./ui/dialog";
@@ -22,9 +27,15 @@ interface GuestsViewProps {
   derivedTables?: TableDerived[];
   activePlan: SeatingPlan | null;
   busy: boolean;
+  subTab?: "guests" | "rules";
+  onChangeSubTab?: (tab: "guests" | "rules") => void;
+  quickSignal?: { nonce: number; intent: string } | null;
+  onContinueToPlan?: () => void;
   onImportCsv: (file: File) => Promise<void>;
   onAddKeepApart: (rule: KeepApartRule) => Promise<void>;
+  onDeleteKeepApart?: (id: string) => Promise<void>;
   onPinGuest: (guestId: string, tableId: string | null) => Promise<void>;
+  onParseNatural?: (text: string) => Promise<any>;
 }
 
 function getInitials(name: string): string {
@@ -37,10 +48,22 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
   derivedTables = [],
   activePlan,
   busy,
+  subTab: controlledSubTab,
+  onChangeSubTab,
+  quickSignal,
+  onContinueToPlan,
   onImportCsv,
   onAddKeepApart,
+  onDeleteKeepApart,
   onPinGuest,
+  onParseNatural,
 }) => {
+  const [localSubTab, setLocalSubTab] = useState<"guests" | "rules">("guests");
+  const activeTab = controlledSubTab ?? localSubTab;
+  const setActiveTab = (next: "guests" | "rules") => {
+    setLocalSubTab(next);
+    onChangeSubTab?.(next);
+  };
   const [search, setSearch] = useState("");
   const [needFilter, setNeedFilter] = useState<"all" | "wheelchair" | "cold" | "warm" | "pinned">("all");
   const [visibleLimit, setVisibleLimit] = useState(120);
@@ -178,16 +201,30 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
   const coldCount = problem.guests.filter((g) => g.coldSensitive).length;
   const warmCount = problem.guests.filter((g) => g.prefersWarm).length;
   const pinnedCount = problem.guests.filter((g) => Boolean(g.pinnedTable)).length;
+  const totalRulesCount =
+    (problem.rules.keepApart?.length ?? 0) +
+    (problem.rules.mustSitTogether?.length ?? 0) +
+    (problem.rules.pins?.length ?? 0);
+
+  useEffect(() => {
+    if (!quickSignal) return;
+    if (quickSignal.intent === "add-guest") {
+      setActiveTab("guests");
+      openAddDialog();
+    } else if (quickSignal.intent === "rules") {
+      setActiveTab("rules");
+    }
+  }, [quickSignal?.nonce]);
 
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-serif text-3xl font-semibold tracking-tight text-navy-900">
-            Guests &amp; RSVP
+            Guests &amp; Family Rules
           </h1>
           <p className="mt-1 text-sm text-navy-700/75">
-            {problem.guests.length} guests · {wcCount} wheelchair spaces · {coldCount} draught-sensitive · {warmCount} warm requests. Needs stay explicit — never guessed by age.
+            {problem.guests.length} guests · {wcCount} wheelchair spaces · {coldCount} draught-sensitive · {warmCount} warm wishes · {totalRulesCount} special rule(s).
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -208,8 +245,58 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
           <Button size="sm" onClick={openAddDialog} disabled={busy} className="h-10 rounded-xl px-4">
             <UserPlus className="h-4 w-4" /> Add guest / family
           </Button>
+          {onContinueToPlan && (
+            <Button size="sm" variant="outline" onClick={onContinueToPlan} className="h-10 rounded-xl px-4">
+              Next: Seating Plan <ArrowRight className="h-3.5 w-3.5" />
+            </Button>
+          )}
         </div>
       </div>
+
+      {/* Unified Guests <-> Family Rules Switcher (zero hunting!) */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex rounded-2xl border border-[#DFD2BC] bg-white p-1 shadow-2xs">
+          <button
+            type="button"
+            onClick={() => setActiveTab("guests")}
+            className={cn(
+              "inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition",
+              activeTab === "guests"
+                ? "bg-navy-900 text-ivory-50 shadow-sm"
+                : "text-navy-800 hover:bg-[#FAF5EC]"
+            )}
+          >
+            <Users className="h-3.5 w-3.5" />
+            Guest Directory ({problem.guests.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("rules")}
+            className={cn(
+              "inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold transition",
+              activeTab === "rules"
+                ? "bg-navy-900 text-ivory-50 shadow-sm"
+                : "text-navy-800 hover:bg-[#FAF5EC]"
+            )}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            Family Rules &amp; VIP Pins ({totalRulesCount})
+          </button>
+        </div>
+      </div>
+
+      {activeTab === "rules" && onDeleteKeepApart && onParseNatural ? (
+        <RulesView
+          embedded
+          problem={problem}
+          busy={busy}
+          onAddKeepApart={onAddKeepApart}
+          onDeleteKeepApart={onDeleteKeepApart}
+          onPinGuest={onPinGuest}
+          onParseNatural={onParseNatural}
+        />
+      ) : (
+        <>
 
       {localNotice && (
         <div className="flex items-center justify-between gap-3 rounded-2xl border border-emerald-200 bg-sage-50 px-4 py-3 text-xs font-medium text-sage-700">
@@ -389,6 +476,8 @@ export const GuestsView: React.FC<GuestsViewProps> = ({
           )}
         </div>
       </div>
+      </>
+      )}
 
       {/* Add / Manage Guest Dialog */}
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>

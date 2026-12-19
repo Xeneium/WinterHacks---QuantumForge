@@ -1,11 +1,15 @@
-import React, { useMemo, useState } from "react";
+import React, { Suspense, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
+  ArrowRight,
   ArrowRightLeft,
+  Box,
   CheckCircle2,
+  DoorClosed,
   DoorOpen,
   Flame,
   Hand,
+  Map as MapIcon,
   Play,
   RotateCcw,
   Search,
@@ -18,7 +22,7 @@ import {
   ZapOff,
 } from "lucide-react";
 import { ActiveDisruption } from "../amplifyClient";
-import { Guest, RepairDiff, SeatingPlan, SeatingProblem, TableDerived } from "../generated/types";
+import { Guest, RepairDiff, SeatingPlan, SeatingProblem, TableDerived, Venue } from "../generated/types";
 import { classifyTable, formatTableLabel, TableCategory } from "../lib/hallData";
 import { aggregateMoveArrows, computeZeroShuffleStats } from "../lib/moveArrows";
 import { cn } from "../lib/utils";
@@ -27,6 +31,8 @@ import { TableDetailPanel } from "./TableDetailPanel";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 
+const PlateHallView = React.lazy(() => import("./PlateHallView"));
+
 interface SeatingPlanScreenProps {
   problem: SeatingProblem;
   derivedTables: TableDerived[];
@@ -34,6 +40,11 @@ interface SeatingPlanScreenProps {
   pendingRepair?: SeatingPlan | null;
   activeDisruptions?: ActiveDisruption[];
   busy: boolean;
+  initialRoomMode?: "2d" | "3d" | "edit";
+  quickSignal?: { nonce: number; intent: string } | null;
+  onSaveVenue?: (venue: Venue) => Promise<void>;
+  onOpenFull3D?: () => void;
+  onNextToChanges?: () => void;
   onSolve: () => Promise<void>;
   onValidateEdit: (guestId: string, targetTableId: string) => Promise<{ valid: boolean; violations: any[] }>;
   onCommitEdit: (guestId: string, targetTableId: string) => Promise<void>;
@@ -49,6 +60,11 @@ export const SeatingPlanScreen: React.FC<SeatingPlanScreenProps> = ({
   pendingRepair = null,
   activeDisruptions = [],
   busy,
+  initialRoomMode = "2d",
+  quickSignal,
+  onSaveVenue,
+  onOpenFull3D,
+  onNextToChanges,
   onSolve,
   onValidateEdit,
   onCommitEdit,
@@ -56,6 +72,7 @@ export const SeatingPlanScreen: React.FC<SeatingPlanScreenProps> = ({
   onRebalanceDisruption,
   onDecideRepair,
 }) => {
+  const [roomMode, setRoomMode] = useState<"2d" | "3d" | "edit">(initialRoomMode);
   const [selectedTableId, setSelectedTableId] = useState<string | null>(
     derivedTables[0]?.id || null
   );
@@ -202,6 +219,61 @@ export const SeatingPlanScreen: React.FC<SeatingPlanScreenProps> = ({
   const movingGuest = guestMap.get(moveGuestId);
   const movingFromTable = activePlan && movingGuest ? activePlan.assignments[movingGuest.id]?.tableId : null;
 
+  useEffect(() => {
+    setRoomMode(initialRoomMode);
+  }, [initialRoomMode]);
+
+  useEffect(() => {
+    if (!quickSignal) return;
+    if (quickSignal.intent === "move-guest") {
+      setRoomMode("2d");
+      if (activePlan) setMapPickMode(true);
+    } else if (quickSignal.intent === "edit-hall") {
+      setRoomMode("edit");
+      setMapPickMode(false);
+    } else if (quickSignal.intent === "test-surprise") {
+      setRoomMode("2d");
+    } else if (quickSignal.intent === "tour-3d") {
+      setRoomMode("3d");
+      setMapPickMode(false);
+    }
+  }, [quickSignal?.nonce]);
+
+  const doors = problem.venue.features.filter(
+    (f) => f.kind === "door" || f.kind === "window" || f.kind === "tentFlap"
+  );
+
+  const toggleClosed = async (tableId: string) => {
+    if (!onSaveVenue) return;
+    const nextTables = problem.venue.tables.map((t) =>
+      t.id === tableId ? { ...t, closed: !t.closed } : t
+    );
+    await onSaveVenue({ ...problem.venue, tables: nextTables });
+  };
+
+  const toggleDraughtOverride = async (tableId: string) => {
+    if (!onSaveVenue) return;
+    const derived = derivedTables.find((t) => t.id === tableId);
+    const nextTables = problem.venue.tables.map((t) =>
+      t.id === tableId
+        ? {
+            ...t,
+            draughtRiskOverride:
+              t.draughtRiskOverride == null ? !(derived?.draughtRisk ?? false) : null,
+          }
+        : t
+    );
+    await onSaveVenue({ ...problem.venue, tables: nextTables });
+  };
+
+  const toggleDoorOpen = async (featureId: string) => {
+    if (!onSaveVenue) return;
+    const nextFeatures = problem.venue.features.map((f) =>
+      f.id === featureId ? { ...f, isOpen: !(f.isOpen ?? true) } : f
+    );
+    await onSaveVenue({ ...problem.venue, features: nextFeatures });
+  };
+
   return (
     <div className="space-y-5">
       {/* Friendly Studio Header */}
@@ -245,14 +317,84 @@ export const SeatingPlanScreen: React.FC<SeatingPlanScreenProps> = ({
           </p>
         </div>
 
-        <Button
-          onClick={onSolve}
-          disabled={busy}
-          className="h-10 rounded-xl bg-navy-900 px-5 text-ivory-50 hover:bg-navy-800 shadow-sm"
-        >
-          <Play className="h-3.5 w-3.5 fill-current text-gold-300" />
-          {busy ? "Arranging..." : activePlan ? "Re-solve plan" : "Generate plan"}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            onClick={onSolve}
+            disabled={busy}
+            className="h-10 rounded-xl bg-navy-900 px-5 text-ivory-50 hover:bg-navy-800 shadow-sm"
+          >
+            <Play className="h-3.5 w-3.5 fill-current text-gold-300" />
+            {busy ? "Arranging..." : activePlan ? "Re-solve plan" : "Generate plan"}
+          </Button>
+          {onNextToChanges && (
+            <Button
+              variant="outline"
+              onClick={onNextToChanges}
+              className="h-10 rounded-xl px-4"
+            >
+              Next: Late RSVPs <ArrowRight className="h-3.5 w-3.5" />
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* Unified Room Mode Bar: 2D Map | 3D Tour | Doors & Tables */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex flex-wrap rounded-2xl border border-[#DFD2BC] bg-white p-1 shadow-2xs">
+          <button
+            type="button"
+            onClick={() => setRoomMode("2d")}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition",
+              roomMode === "2d"
+                ? "bg-navy-900 text-ivory-50 shadow-sm"
+                : "text-navy-800 hover:bg-[#FAF5EC]"
+            )}
+          >
+            <MapIcon className="h-3.5 w-3.5" />
+            2D Seating Map
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setRoomMode("3d");
+              setMapPickMode(false);
+            }}
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition",
+              roomMode === "3d"
+                ? "bg-navy-900 text-ivory-50 shadow-sm"
+                : "text-navy-800 hover:bg-[#FAF5EC]"
+            )}
+          >
+            <Box className="h-3.5 w-3.5" />
+            3D Hall Tour
+          </button>
+          {onSaveVenue && (
+            <button
+              type="button"
+              onClick={() => {
+                setRoomMode("edit");
+                setMapPickMode(false);
+              }}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition",
+                roomMode === "edit"
+                  ? "bg-navy-900 text-ivory-50 shadow-sm"
+                  : "text-navy-800 hover:bg-[#FAF5EC]"
+              )}
+            >
+              <DoorClosed className="h-3.5 w-3.5" />
+              Edit Doors &amp; Closed Tables
+            </button>
+          )}
+        </div>
+
+        {roomMode === "3d" && onOpenFull3D && (
+          <Button size="sm" variant="outline" onClick={onOpenFull3D} className="rounded-xl">
+            <Box className="h-3.5 w-3.5" /> Open Full-Screen 3D (/3d)
+          </Button>
+        )}
       </div>
 
       {/* Expandable Warm-Seat Waiting Guests Drawer */}
@@ -586,21 +728,76 @@ export const SeatingPlanScreen: React.FC<SeatingPlanScreenProps> = ({
               mapPickMode ? "border-amberbrand-600 ring-2 ring-amber-300/60" : "border-[#DFD2BC]"
             )}
           >
-            <div className="p-4 studio-blueprint-bg">
-              <HallMap2D
-                tables={derivedTables}
-                features={problem.venue.features}
-                guests={problem.guests}
-                activePlan={activePlan}
-                selectedTableId={selectedTableId}
-                onSelectTable={handleSelectTableFromMap}
-                categoryFilter={categoryFilter}
-                onChangeFilter={setCategoryFilter}
-                conflictTableIds={conflictTableIds}
-                disruptedTableIds={disruptedTableIds}
-                moveArrows={moveArrows}
-              />
-            </div>
+            {roomMode === "3d" ? (
+              <div className="bg-[#FAF5EC]">
+                <Suspense
+                  fallback={
+                    <div className="aspect-video flex items-center justify-center bg-ivory-100 text-navy-800 text-sm">
+                      Loading 3D Hall Tour...
+                    </div>
+                  }
+                >
+                  <PlateHallView
+                    variant="3d"
+                    tables={derivedTables}
+                    features={problem.venue.features}
+                    activePlan={activePlan}
+                    selectedTableId={selectedTableId}
+                    onSelectTable={handleSelectTableFromMap}
+                    categoryFilter={categoryFilter}
+                    onChangeFilter={setCategoryFilter}
+                    conflictTableIds={conflictTableIds}
+                    showLegend
+                  />
+                </Suspense>
+              </div>
+            ) : (
+              <div className="p-4 studio-blueprint-bg">
+                <HallMap2D
+                  tables={derivedTables}
+                  features={problem.venue.features}
+                  guests={problem.guests}
+                  activePlan={activePlan}
+                  selectedTableId={selectedTableId}
+                  onSelectTable={handleSelectTableFromMap}
+                  categoryFilter={categoryFilter}
+                  onChangeFilter={setCategoryFilter}
+                  conflictTableIds={conflictTableIds}
+                  disruptedTableIds={disruptedTableIds}
+                  moveArrows={moveArrows}
+                />
+              </div>
+            )}
+
+            {roomMode === "edit" && onSaveVenue && doors.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#EFE5D5] bg-[#FFFDF9] px-5 py-3.5">
+                <div>
+                  <div className="text-xs font-semibold text-navy-900">
+                    Doors &amp; Cold Air Sources
+                  </div>
+                  <div className="text-[11px] text-navy-700/65">
+                    Toggle doors open/closed here, or click any table and use Close Table / Mark Draughty in the right panel.
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {doors.map((d) => {
+                    const open = d.isOpen ?? true;
+                    return (
+                      <Button
+                        key={d.id}
+                        size="sm"
+                        variant={open ? "outline" : "sage"}
+                        disabled={busy}
+                        onClick={() => toggleDoorOpen(d.id)}
+                      >
+                        <Flame className="h-3.5 w-3.5" />
+                        {d.name}: {open ? "Open (click to close)" : "Closed (click to open)"}
+                      </Button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Searchable Quick Move & Rule Validator Dock */}
@@ -784,9 +981,14 @@ export const SeatingPlanScreen: React.FC<SeatingPlanScreenProps> = ({
             table={selectedTable}
             problem={problem}
             activePlan={activePlan}
+            editableVenue={roomMode === "edit" && Boolean(onSaveVenue)}
+            busy={busy}
+            showPhoto={roomMode === "3d"}
             onPrevTable={goPrevTable}
             onNextTable={goNextTable}
-            onMoveGuest={activePlan ? handleStartMapMove : undefined}
+            onToggleClosed={toggleClosed}
+            onToggleDraughtOverride={toggleDraughtOverride}
+            onMoveGuest={activePlan && roomMode !== "edit" ? handleStartMapMove : undefined}
             movingGuestId={mapPickMode ? moveGuestId : null}
           />
         </div>

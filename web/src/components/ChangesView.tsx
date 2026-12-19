@@ -47,6 +47,7 @@ interface ChangesViewProps {
   pendingDiagnosis: any | null;
   runState: { stage: string; status: string };
   busy: boolean;
+  quickSignal?: { nonce: number; intent: string } | null;
   onSubmitRsvp: (change: RsvpChange) => Promise<void>;
   onDecideRsvp: (approved: boolean) => Promise<void>;
   onCloseTableAndRepair: (venue: Venue) => Promise<void>;
@@ -91,6 +92,7 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
   pendingDiagnosis,
   runState,
   busy,
+  quickSignal,
   onSubmitRsvp,
   onDecideRsvp,
   onCloseTableAndRepair,
@@ -119,6 +121,7 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
   const [cardOpen, setCardOpen] = useState(false);
   const [cardLang, setCardLang] = useState<"en" | "hi">("en");
   const [cardPartyId, setCardPartyId] = useState<string | null>(null);
+  const [pickerPartyId, setPickerPartyId] = useState<string>(problem.parties[0]?.id || "");
   const [cardData, setCardData] = useState<FamilyShareCard | null>(null);
   const [cardError, setCardError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -130,6 +133,19 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
   useEffect(() => {
     if (diff) setFormOpen(false);
   }, [diff]);
+
+  useEffect(() => {
+    if (!quickSignal) return;
+    if (quickSignal.intent === "whatsapp-rsvp") {
+      setFormOpen(true);
+      setChangeTab("whatsapp");
+    } else if (quickSignal.intent === "share-card" && onLoadFamilyCard) {
+      const targetPid = pickerPartyId || problem.parties[0]?.id;
+      if (targetPid && (activePlan || pendingRepair)) {
+        void openFamilyCard(targetPid, cardLang);
+      }
+    }
+  }, [quickSignal?.nonce]);
 
   const partyMap = useMemo(
     () => new Map(problem.parties.map((p) => [p.id, p.name])),
@@ -403,6 +419,48 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
           {formOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
         </Button>
       </div>
+
+      {/* Instant Any-Family Share Card Picker */}
+      {onLoadFamilyCard && (activePlan || pendingRepair) && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#DFD2BC] bg-white px-4 py-3 shadow-2xs text-xs">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-100 text-amberbrand-700 shrink-0">
+              <Share2 className="h-4 w-4" />
+            </span>
+            <div>
+              <div className="font-semibold text-navy-900">Send Any Family’s Table Card</div>
+              <div className="text-[11px] text-navy-700/65">
+                Pick any seated household below to preview &amp; copy their private EN / हिन्दी invite card.
+              </div>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Choose a family for WhatsApp invite card"
+              className="h-9 rounded-xl border border-[#DFD2BC] bg-[#FFFDF9] px-2.5 text-xs min-w-[200px]"
+              value={pickerPartyId}
+              onChange={(e) => setPickerPartyId(e.target.value)}
+            >
+              {problem.parties.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} ({p.id})
+                </option>
+              ))}
+            </select>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={!pickerPartyId}
+              onClick={() => pickerPartyId && openFamilyCard(pickerPartyId)}
+              className="h-9 rounded-xl"
+            >
+              <Share2 className="h-3.5 w-3.5 text-amberbrand-700" />
+              Open Family Card
+            </Button>
+          </div>
+        </div>
+      )}
 
       {/* Collapsible Studio Change Composer */}
       {formOpen && (

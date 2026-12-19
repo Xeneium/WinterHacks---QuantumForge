@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { SeatingPlan, SeatingProblem, TableDerived, Venue } from "../generated/types";
 import { computeLegendCounts, TableCategory } from "../lib/hallData";
-import { Screen } from "./AppShell";
+import { Screen, QuickIntent } from "./AppShell";
 import { HallMap2D } from "./HallMap2D";
 import { TableDetailPanel } from "./TableDetailPanel";
 import { Badge } from "./ui/badge";
@@ -41,6 +41,8 @@ interface OverviewAndVenueProps {
   onSaveVenue: (venue: Venue) => Promise<void>;
   onApplyRelaxation: (kind: string, params: Record<string, unknown>) => Promise<void>;
   onNavigate?: (s: Screen) => void;
+  onQuickIntent?: (intent: QuickIntent) => void;
+  hasPendingChange?: boolean;
 }
 
 export const OverviewAndVenue: React.FC<OverviewAndVenueProps> = ({
@@ -57,6 +59,8 @@ export const OverviewAndVenue: React.FC<OverviewAndVenueProps> = ({
   onSaveVenue,
   onApplyRelaxation,
   onNavigate,
+  onQuickIntent,
+  hasPendingChange = false,
 }) => {
   const [localSelectedId, setLocalSelectedId] = useState<string | null>(
     derivedTables[16]?.id || derivedTables[0]?.id || null
@@ -196,7 +200,7 @@ export const OverviewAndVenue: React.FC<OverviewAndVenueProps> = ({
               <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-[0.2em] text-gold-300">
                   <Sparkles className="h-3 w-3" />
-                  {mode === "overview" ? "Wedding Host Overview" : "Hall Layout Editor"}
+                  {mode === "overview" ? "Welcome to Baithak" : "Hall Layout Editor"}
                 </span>
                 {activePlan && (
                   <button
@@ -225,8 +229,8 @@ export const OverviewAndVenue: React.FC<OverviewAndVenueProps> = ({
 
               <p className="max-w-2xl text-sm text-ivory-200/85 leading-relaxed">
                 {activePlan
-                  ? `${warmMet} of ${warmRequests} warmth preferences are near heaters — all grandparents, cold-sensitive elders, and wheelchair guests are safely placed first.`
-                  : `Click below to seat all ${totalGuests} guests across ${derivedTables.length} tables (${hallCapacity} chairs) while honoring warmth zones, step-free access, and family notes.`}
+                  ? `${warmMet} of ${warmRequests} warmth wishes matched near heaters — grandparents, elders, and wheelchair guests are safely placed first.`
+                  : `Baithak automatically seats all ${totalGuests} guests across ${derivedTables.length} winter tables (${hallCapacity} places) while respecting heaters, draughts, wheelchair routes, and family relationships.`}
               </p>
 
               {showTechStats && activePlan && (
@@ -240,7 +244,7 @@ export const OverviewAndVenue: React.FC<OverviewAndVenueProps> = ({
             </div>
           </div>
 
-          {/* Primary CTA + Friendly Shortcut Links */}
+          {/* Primary CTA */}
           <div className="flex flex-col sm:flex-row lg:flex-col items-stretch sm:items-center lg:items-end gap-3 shrink-0">
             <Button
               size="lg"
@@ -256,35 +260,19 @@ export const OverviewAndVenue: React.FC<OverviewAndVenueProps> = ({
               <div className="flex flex-wrap justify-start lg:justify-end gap-1.5">
                 <button
                   type="button"
-                  onClick={() => onNavigate("guests")}
-                  className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.08] px-3 py-1 text-[11px] font-medium text-ivory-100 transition hover:bg-white/15"
-                >
-                  <Users className="h-3 w-3 text-gold-300" />
-                  Guests &amp; Needs
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onNavigate("changes")}
-                  className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.08] px-3 py-1 text-[11px] font-medium text-ivory-100 transition hover:bg-white/15"
-                >
-                  <MessageSquareText className="h-3 w-3 text-gold-300" />
-                  WhatsApp RSVP
-                </button>
-                <button
-                  type="button"
                   onClick={() => onNavigate("plan")}
                   className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.08] px-3 py-1 text-[11px] font-medium text-ivory-100 transition hover:bg-white/15"
                 >
                   <Wind className="h-3 w-3 text-gold-300" />
-                  Test Surprises
+                  2D Map &amp; Moves
                 </button>
                 <button
                   type="button"
-                  onClick={() => onNavigate("3d")}
+                  onClick={() => onQuickIntent ? onQuickIntent("tour-3d") : onNavigate("3d")}
                   className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.08] px-3 py-1 text-[11px] font-medium text-ivory-100 transition hover:bg-white/15"
                 >
                   <Box className="h-3 w-3 text-gold-300" />
-                  3D Tour
+                  3D Hall Tour
                   <ArrowUpRight className="h-3 w-3 opacity-70" />
                 </button>
               </div>
@@ -292,6 +280,179 @@ export const OverviewAndVenue: React.FC<OverviewAndVenueProps> = ({
           </div>
         </div>
       </section>
+
+      {/* CLEAR 4-STEP INTERACTIVE PATHWAY (No searching!) */}
+      {mode === "overview" && onNavigate && (
+        <section aria-label="Wedding seating pathway" className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+            <h3 className="font-serif text-lg font-semibold text-navy-900">
+              How it works · Your 4-Step Pathway
+            </h3>
+            <span className="text-xs text-navy-700/65">
+              Follow steps 1 → 4 or click any shortcut to jump right in.
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
+            {/* Step 1: Guests & Rules */}
+            <div className="rounded-2xl border border-[#E6DAC8] bg-white p-4 shadow-sm flex flex-col justify-between gap-3">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="rounded-full bg-sage-50 border border-emerald-200 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-sage-700">
+                    Step 1 · Ready
+                  </span>
+                  <Users className="h-4 w-4 text-navy-700/60" />
+                </div>
+                <div className="font-serif text-base font-semibold text-navy-900">
+                  Guests &amp; Family Rules
+                </div>
+                <p className="text-xs text-navy-700/75 leading-relaxed">
+                  {totalGuests} guests · {problem.rules.keepApart?.length ?? 0} keep-apart · {problem.rules.pins?.length ?? 0} VIP pins.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                <Button size="sm" variant="outline" onClick={() => onNavigate("guests")} className="rounded-xl text-xs">
+                  Guest List →
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => (onQuickIntent ? onQuickIntent("rules") : onNavigate("guests"))}
+                  className="rounded-xl text-xs"
+                >
+                  Family Rules
+                </Button>
+              </div>
+            </div>
+
+            {/* Step 2: Generate & Inspect Plan */}
+            <div
+              className={`rounded-2xl border p-4 shadow-sm flex flex-col justify-between gap-3 ${
+                !activePlan
+                  ? "border-amberbrand-600 bg-gradient-to-br from-amber-50/80 to-white ring-1 ring-amber-300/60"
+                  : "border-[#E6DAC8] bg-white"
+              }`}
+            >
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                      activePlan
+                        ? "bg-sage-50 border border-emerald-200 text-sage-700"
+                        : "bg-amberbrand-600 text-white"
+                    }`}
+                  >
+                    {activePlan ? "Step 2 · Done" : "Step 2 · Start Here"}
+                  </span>
+                  <Armchair className="h-4 w-4 text-amberbrand-700" />
+                </div>
+                <div className="font-serif text-base font-semibold text-navy-900">
+                  2D, 3D &amp; Venue Surprises
+                </div>
+                <p className="text-xs text-navy-700/75 leading-relaxed">
+                  See 2D/3D hall, click any table to inspect, move guests, or test a heater outage.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                <Button size="sm" variant={activePlan ? "outline" : "default"} onClick={() => onNavigate("plan")} className="rounded-xl text-xs">
+                  Open Seating Plan →
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => (onQuickIntent ? onQuickIntent("test-surprise") : onNavigate("plan"))}
+                  className="rounded-xl text-xs"
+                >
+                  Test Heaters
+                </Button>
+              </div>
+            </div>
+
+            {/* Step 3: Late RSVPs & WhatsApp */}
+            <div
+              className={`rounded-2xl border p-4 shadow-sm flex flex-col justify-between gap-3 ${
+                hasPendingChange
+                  ? "border-amberbrand-600 bg-gradient-to-br from-amber-50/80 to-white ring-1 ring-amber-300/60"
+                  : "border-[#E6DAC8] bg-white"
+              }`}
+            >
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                      hasPendingChange
+                        ? "bg-amberbrand-600 text-white"
+                        : "bg-[#FAF5EC] border border-[#DFD2BC] text-navy-800"
+                    }`}
+                  >
+                    {hasPendingChange ? "Step 3 · Waiting Approval" : "Step 3 · Day-Of"}
+                  </span>
+                  <MessageSquareText className="h-4 w-4 text-[#128C7E]" />
+                </div>
+                <div className="font-serif text-base font-semibold text-navy-900">
+                  WhatsApp RSVPs &amp; Cards
+                </div>
+                <p className="text-xs text-navy-700/75 leading-relaxed">
+                  Paste Hinglish RSVPs without reshuffling, or send Hindi invite cards to any family.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                <Button
+                  size="sm"
+                  variant={hasPendingChange ? "default" : "outline"}
+                  onClick={() => (onQuickIntent && !hasPendingChange ? onQuickIntent("whatsapp-rsvp") : onNavigate("changes"))}
+                  className="rounded-xl text-xs"
+                >
+                  {hasPendingChange ? "Review Proposal →" : "Paste WhatsApp →"}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => (onQuickIntent ? onQuickIntent("share-card") : onNavigate("changes"))}
+                  className="rounded-xl text-xs"
+                >
+                  Share Card
+                </Button>
+              </div>
+            </div>
+
+            {/* Step 4: Exports */}
+            <div className="rounded-2xl border border-[#E6DAC8] bg-white p-4 shadow-sm flex flex-col justify-between gap-3">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                      activePlan
+                        ? "bg-sage-50 border border-emerald-200 text-sage-700"
+                        : "bg-ivory-100 border border-[#DFD2BC] text-navy-700/60"
+                    }`}
+                  >
+                    Step 4 · Day-Of Kit
+                  </span>
+                  <ShieldCheck className="h-4 w-4 text-sage-700" />
+                </div>
+                <div className="font-serif text-base font-semibold text-navy-900">
+                  Print &amp; Vendor Sheets
+                </div>
+                <p className="text-xs text-navy-700/75 leading-relaxed">
+                  Download hall PDF, caterer meal counts, usher guest lookup, and table cards.
+                </p>
+              </div>
+              <div className="pt-1">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={!activePlan}
+                  onClick={() => onNavigate("export")}
+                  className="rounded-xl text-xs"
+                >
+                  {activePlan ? "Open Downloads →" : "Complete Step 2 first"}
+                </Button>
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* FRIENDLY 4-CARD SUMMARY STRIP */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

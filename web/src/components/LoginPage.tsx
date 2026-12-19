@@ -363,9 +363,14 @@ export const LoginPage: React.FC<LoginPageProps> = ({
               everyone.
             </h1>
             <p className="mt-5 text-base sm:text-xl text-ivory-100/95 leading-relaxed max-w-md lg:max-w-xl">
-              Plan the wedding. Honor every guest. Adapt when plans change.
+              Seat 400 winter wedding guests in seconds — keeping elders near heaters, reserving wheelchair routes, and adjusting late WhatsApp RSVPs without shuffling everyone.
             </p>
-            <div className="mt-8 flex flex-wrap items-center gap-4">
+            <div className="mt-4 flex flex-wrap gap-2 text-xs font-medium text-ivory-100">
+              <span className="rounded-full border border-white/20 bg-white/10 px-3 py-1 backdrop-blur-xs">1 · Set guests &amp; family rules</span>
+              <span className="rounded-full border border-white/20 bg-white/10 px-3 py-1 backdrop-blur-xs">2 · Auto-arrange 56 tables (2D &amp; 3D)</span>
+              <span className="rounded-full border border-white/20 bg-white/10 px-3 py-1 backdrop-blur-xs">3 · Adapt late RSVPs &amp; share Hindi cards</span>
+            </div>
+            <div className="mt-7 flex flex-wrap items-center gap-4">
               <button
                 type="button"
                 onClick={onExploreDemo}

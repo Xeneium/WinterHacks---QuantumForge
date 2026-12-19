@@ -1,13 +1,12 @@
 import React, { Suspense, useCallback, useEffect, useState } from "react";
 import { signOut } from "aws-amplify/auth";
 import { apiClient, FullAppState, isAmplifyLive, subscribeAmplifySolveRun } from "./amplifyClient";
-import { AppShell, Screen } from "./components/AppShell";
+import { AppShell, QuickIntent, Screen } from "./components/AppShell";
 import { ChangesView } from "./components/ChangesView";
 import { ExportView } from "./components/ExportView";
 import { GuestsView } from "./components/GuestsView";
 import { LoginPage } from "./components/LoginPage";
 import { OverviewAndVenue } from "./components/OverviewAndVenue";
-import { RulesView } from "./components/RulesView";
 import { SeatingPlanScreen } from "./components/SeatingPlanScreen";
 import { Button } from "./components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "./components/ui/card";
@@ -26,6 +25,7 @@ export function App() {
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [profileInput, setProfileInput] = useState("balanced");
+  const [quickSignal, setQuickSignal] = useState<{ nonce: number; intent: QuickIntent } | null>(null);
 
   const navigateScreen = useCallback((next: Screen) => {
     setScreen(next);
@@ -36,6 +36,29 @@ export function App() {
       }
     }
   }, []);
+
+  const handleQuickIntent = useCallback(
+    (intent: QuickIntent) => {
+      const nextSignal = { nonce: Date.now() + Math.random(), intent };
+      setQuickSignal(nextSignal);
+      if (intent === "add-guest") {
+        navigateScreen("guests");
+      } else if (intent === "rules") {
+        navigateScreen("rules");
+      } else if (intent === "move-guest" || intent === "test-surprise") {
+        navigateScreen("plan");
+      } else if (intent === "edit-hall") {
+        navigateScreen("venue");
+      } else if (intent === "tour-3d") {
+        navigateScreen("3d");
+      } else if (intent === "whatsapp-rsvp" || intent === "share-card") {
+        navigateScreen("changes");
+      } else {
+        navigateScreen("export");
+      }
+    },
+    [navigateScreen]
+  );
 
   useEffect(() => {
     const onPop = () => {
@@ -153,6 +176,7 @@ export function App() {
     <AppShell
       screen={screen}
       onNavigate={navigateScreen}
+      onQuickIntent={handleQuickIntent}
       eventName={appState.problem.eventName}
       guestCount={guestCount}
       tableCount={tableCount}
@@ -183,9 +207,9 @@ export function App() {
         </div>
       )}
 
-      {(screen === "overview" || screen === "venue") && (
+      {screen === "overview" && (
         <OverviewAndVenue
-          mode={screen}
+          mode="overview"
           problem={appState.problem}
           derivedTables={appState.derivedTables}
           activePlan={appState.activePlan}
@@ -198,6 +222,8 @@ export function App() {
           onSaveVenue={(v) => runAction(() => apiClient.updateVenue(v))}
           onApplyRelaxation={(kind, params) => runAction(() => apiClient.applyRelaxation(kind, params))}
           onNavigate={navigateScreen}
+          onQuickIntent={handleQuickIntent}
+          hasPendingChange={Boolean(appState.pendingRepair)}
         />
       )}
 
@@ -215,27 +241,22 @@ export function App() {
             activePlan={appState.activePlan}
             selectedTableId={selectedTableId}
             onSelectTable={setSelectedTableId}
-            onGo2D={() => navigateScreen("venue")}
+            onGo2D={() => navigateScreen("plan")}
           />
         </Suspense>
       )}
 
-      {screen === "guests" && (
+      {(screen === "guests" || screen === "rules") && (
         <GuestsView
           problem={appState.problem}
           derivedTables={appState.derivedTables}
           activePlan={appState.activePlan}
           busy={busy}
+          subTab={screen === "rules" ? "rules" : "guests"}
+          onChangeSubTab={(t) => navigateScreen(t === "rules" ? "rules" : "guests")}
+          quickSignal={quickSignal}
+          onContinueToPlan={() => navigateScreen("plan")}
           onImportCsv={(file) => runAction(() => apiClient.importGuestsCsv(file))}
-          onAddKeepApart={(rule) => runAction(() => apiClient.addKeepApart(rule))}
-          onPinGuest={(gid, tid) => runAction(() => apiClient.setPin(gid, tid))}
-        />
-      )}
-
-      {screen === "rules" && (
-        <RulesView
-          problem={appState.problem}
-          busy={busy}
           onAddKeepApart={(rule) => runAction(() => apiClient.addKeepApart(rule))}
           onDeleteKeepApart={(id) => runAction(() => apiClient.deleteKeepApart(id))}
           onPinGuest={(gid, tid) => runAction(() => apiClient.setPin(gid, tid))}
@@ -243,7 +264,7 @@ export function App() {
         />
       )}
 
-      {screen === "plan" && (
+      {(screen === "plan" || screen === "venue") && (
         <SeatingPlanScreen
           problem={appState.problem}
           derivedTables={appState.derivedTables}
@@ -251,6 +272,11 @@ export function App() {
           pendingRepair={appState.pendingRepair}
           activeDisruptions={appState.activeDisruptions || []}
           busy={busy}
+          initialRoomMode={screen === "venue" ? "edit" : "2d"}
+          quickSignal={quickSignal}
+          onSaveVenue={(v) => runAction(() => apiClient.updateVenue(v))}
+          onOpenFull3D={() => navigateScreen("3d")}
+          onNextToChanges={() => navigateScreen("changes")}
           onSolve={solvePlan}
           onValidateEdit={(gid, tid) => apiClient.validateEdit(gid, tid)}
           onCommitEdit={(gid, tid) => runAction(() => apiClient.commitEdit(gid, tid))}
@@ -269,6 +295,7 @@ export function App() {
           pendingDiagnosis={appState.pendingDiagnosis}
           runState={appState.runState}
           busy={busy}
+          quickSignal={quickSignal}
           onSubmitRsvp={(ch) => runAction(() => apiClient.submitRsvp(ch))}
           onDecideRsvp={(approved) => runAction(() => apiClient.decideRsvp(approved))}
           onCloseTableAndRepair={(venue) =>

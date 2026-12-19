@@ -19,6 +19,7 @@ import { Input } from "./ui/input";
 interface RulesViewProps {
   problem: SeatingProblem;
   busy: boolean;
+  embedded?: boolean;
   onAddKeepApart: (rule: KeepApartRule) => Promise<void>;
   onDeleteKeepApart: (id: string) => Promise<void>;
   onPinGuest: (guestId: string, tableId: string | null) => Promise<void>;
@@ -33,6 +34,7 @@ const EXAMPLE_PROMPTS = [
 export const RulesView: React.FC<RulesViewProps> = ({
   problem,
   busy,
+  embedded = false,
   onAddKeepApart,
   onDeleteKeepApart,
   onPinGuest,
@@ -108,14 +110,16 @@ export const RulesView: React.FC<RulesViewProps> = ({
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="font-serif text-3xl font-semibold tracking-tight text-navy-900">
-          Seating Rules
-        </h1>
-        <p className="mt-1 text-sm text-navy-700/75">
-          Tell us who should sit apart, who stays together, and any VIP table pins in simple words.
-        </p>
-      </div>
+      {!embedded && (
+        <div>
+          <h1 className="font-serif text-3xl font-semibold tracking-tight text-navy-900">
+            Seating Rules
+          </h1>
+          <p className="mt-1 text-sm text-navy-700/75">
+            Tell us who should sit apart, who stays together, and any VIP table pins in simple words.
+          </p>
+        </div>
+      )}
 
       {/* Plain-English Sentence Rule Assistant (Friendly first!) */}
       <section className="rounded-3xl border border-[#DFD2BC] bg-white p-5 shadow-[0_14px_38px_-18px_rgba(15,27,51,0.14)] space-y-3">

@@ -1,12 +1,9 @@
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   LayoutDashboard,
-  Map as MapIcon,
   Users,
-  SlidersHorizontal,
   Armchair,
   ArrowLeftRight,
-  Box,
   Download,
   Globe,
   LogOut,
@@ -15,6 +12,15 @@ import {
   Cloud,
   ArrowRight,
   CheckCircle2,
+  ChevronRight,
+  Compass,
+  Flame,
+  MessageSquareText,
+  SlidersHorizontal,
+  Share2,
+  Box,
+  DoorClosed,
+  UserPlus,
 } from "lucide-react";
 import { cn } from "../lib/utils";
 import { Lang, STRINGS } from "../i18n";
@@ -22,9 +28,21 @@ import { BrandLogo } from "./BrandLogo";
 
 export type Screen = "overview" | "venue" | "3d" | "guests" | "rules" | "plan" | "changes" | "export";
 
+export type QuickIntent =
+  | "add-guest"
+  | "rules"
+  | "move-guest"
+  | "test-surprise"
+  | "edit-hall"
+  | "tour-3d"
+  | "whatsapp-rsvp"
+  | "share-card"
+  | "exports";
+
 interface AppShellProps {
   screen: Screen;
   onNavigate: (s: Screen) => void;
+  onQuickIntent?: (intent: QuickIntent) => void;
   eventName: string;
   guestCount: number;
   tableCount: number;
@@ -45,20 +63,116 @@ interface AppShellProps {
   children: React.ReactNode;
 }
 
-const NAV_DEF: Array<{ id: Screen; key: string; icon: React.ReactNode; tip: string }> = [
-  { id: "overview", key: "nav_overview", icon: <LayoutDashboard className="h-3.5 w-3.5" />, tip: "Summary & create seating plan" },
-  { id: "venue", key: "nav_venue", icon: <MapIcon className="h-3.5 w-3.5" />, tip: "Edit tables, doors & warmth zones" },
-  { id: "3d", key: "nav_3d", icon: <Box className="h-3.5 w-3.5" />, tip: "Walk through the hall in 3D" },
-  { id: "guests", key: "nav_guests", icon: <Users className="h-3.5 w-3.5" />, tip: "Search guests, import CSV & set needs" },
-  { id: "rules", key: "nav_rules", icon: <SlidersHorizontal className="h-3.5 w-3.5" />, tip: "Keep-apart pairs & VIP table pins" },
-  { id: "plan", key: "nav_plan", icon: <Armchair className="h-3.5 w-3.5" />, tip: "Inspect tables, move guests & test surprises" },
-  { id: "changes", key: "nav_changes", icon: <ArrowLeftRight className="h-3.5 w-3.5" />, tip: "Late RSVPs, WhatsApp & Hindi share cards" },
-  { id: "export", key: "nav_export", icon: <Download className="h-3.5 w-3.5" />, tip: "Printable PDF, usher & caterer sheets" },
+const PATHWAY_STEPS: Array<{
+  id: Screen;
+  stepNum: string;
+  key: string;
+  subHint: string;
+  icon: React.ReactNode;
+  matches: Screen[];
+}> = [
+  {
+    id: "overview",
+    stepNum: "Start",
+    key: "nav_overview",
+    subHint: "Guide & Summary",
+    icon: <LayoutDashboard className="h-3.5 w-3.5" />,
+    matches: ["overview"],
+  },
+  {
+    id: "guests",
+    stepNum: "1",
+    key: "nav_guests",
+    subHint: "People & Rules",
+    icon: <Users className="h-3.5 w-3.5" />,
+    matches: ["guests", "rules"],
+  },
+  {
+    id: "plan",
+    stepNum: "2",
+    key: "nav_plan",
+    subHint: "2D, 3D & Surprises",
+    icon: <Armchair className="h-3.5 w-3.5" />,
+    matches: ["plan", "venue", "3d"],
+  },
+  {
+    id: "changes",
+    stepNum: "3",
+    key: "nav_changes",
+    subHint: "RSVPs & Cards",
+    icon: <ArrowLeftRight className="h-3.5 w-3.5" />,
+    matches: ["changes"],
+  },
+  {
+    id: "export",
+    stepNum: "4",
+    key: "nav_export",
+    subHint: "PDF & Sheets",
+    icon: <Download className="h-3.5 w-3.5" />,
+    matches: ["export"],
+  },
+];
+
+const QUICK_TASKS: Array<{
+  intent: QuickIntent;
+  label: string;
+  detail: string;
+  icon: React.ReactNode;
+}> = [
+  {
+    intent: "add-guest",
+    label: "Add a guest or mark wheelchair / warmth needs",
+    detail: "Opens Guests & add form directly",
+    icon: <UserPlus className="h-4 w-4 text-amberbrand-700" />,
+  },
+  {
+    intent: "rules",
+    label: "Keep relatives apart or pin a VIP table",
+    detail: "Type rules in plain English or pick two guests",
+    icon: <SlidersHorizontal className="h-4 w-4 text-amberbrand-700" />,
+  },
+  {
+    intent: "move-guest",
+    label: "Move someone to another table",
+    detail: "Pick any guest and click a destination table",
+    icon: <Armchair className="h-4 w-4 text-sage-700" />,
+  },
+  {
+    intent: "test-surprise",
+    label: "Simulate a heater outage or open entrance door",
+    detail: "See exposed tables & rebalance with minimal moves",
+    icon: <Flame className="h-4 w-4 text-red-600" />,
+  },
+  {
+    intent: "edit-hall",
+    label: "Close a broken table or toggle hall doors",
+    detail: "Opens Doors & Tables Hall Editor",
+    icon: <DoorClosed className="h-4 w-4 text-navy-800" />,
+  },
+  {
+    intent: "tour-3d",
+    label: "Walk through the 3D wedding hall",
+    detail: "Inspect tables in full perspective view",
+    icon: <Box className="h-4 w-4 text-amberbrand-700" />,
+  },
+  {
+    intent: "whatsapp-rsvp",
+    label: "Paste a late Hinglish WhatsApp message",
+    detail: "Auto-reads names, headcount, meals & wheelchair needs",
+    icon: <MessageSquareText className="h-4 w-4 text-[#128C7E]" />,
+  },
+  {
+    intent: "share-card",
+    label: "Send a family their personal table card (EN / हिन्दी)",
+    detail: "Private card showing only their seats & route",
+    icon: <Share2 className="h-4 w-4 text-sage-700" />,
+  },
 ];
 
 export const AppShell: React.FC<AppShellProps> = ({
   screen,
   onNavigate,
+  onQuickIntent,
   eventName,
   guestCount,
   tableCount,
@@ -77,12 +191,37 @@ export const AppShell: React.FC<AppShellProps> = ({
 }) => {
   const t = STRINGS[lang];
   const is3d = screen === "3d";
+  const [tasksOpen, setTasksOpen] = useState(false);
+  const taskMenuRef = useRef<HTMLDivElement>(null);
 
-  // Single clear guided next-step CTA instead of a competing second progress bar
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (taskMenuRef.current && !taskMenuRef.current.contains(e.target as Node)) {
+        setTasksOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocClick);
+    return () => document.removeEventListener("mousedown", onDocClick);
+  }, []);
+
+  const handleTaskPick = (intent: QuickIntent) => {
+    setTasksOpen(false);
+    if (onQuickIntent) {
+      onQuickIntent(intent);
+      return;
+    }
+    if (intent === "add-guest" || intent === "rules") onNavigate("guests");
+    else if (intent === "tour-3d") onNavigate("3d");
+    else if (intent === "move-guest" || intent === "test-surprise" || intent === "edit-hall") onNavigate("plan");
+    else if (intent === "whatsapp-rsvp" || intent === "share-card") onNavigate("changes");
+    else onNavigate("export");
+  };
+
+  // Single clear guided next-step CTA
   const nextStep: { label: string; target: Screen; tone: "amber" | "sage" | "red" } | null = (() => {
     if (hardConflicts > 0 && screen !== "plan") {
       return {
-        label: lang === "hi" ? "संघर्ष सुलझाएँ" : `Resolve ${hardConflicts} table conflict(s)`,
+        label: lang === "hi" ? "संघर्ष सुलझाएँ" : `Fix ${hardConflicts} table conflict(s) now`,
         target: "plan",
         tone: "red",
       };
@@ -106,7 +245,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         is3d ? "bg-[#0D1628]" : "studio-canvas-bg"
       )}
     >
-      {/* Top Friendly Command Bar */}
+      {/* Top Guided Pathway Command Bar */}
       <header className="sticky top-0 z-40 w-full border-b border-gold-400/20 bg-[#0D172B]/95 backdrop-blur-md text-ivory-50 shadow-[0_10px_30px_-14px_rgba(9,16,32,0.55)]">
         <div className="mx-auto flex max-w-[1520px] items-center justify-between gap-3 px-4 py-2.5 sm:px-6 lg:px-8">
           {/* Brand Identity */}
@@ -118,42 +257,108 @@ export const AppShell: React.FC<AppShellProps> = ({
             <BrandLogo name={t.brandName} tagline={t.brandSubtitle} size="md" tone="light" />
           </button>
 
-          {/* Center Horizontal Pill Navigation Dock (desktop) */}
+          {/* Center 5-Step Guided Pathway Navigation (desktop) */}
           <nav
             aria-label="Primary application screens"
             className="hidden xl:flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.06] p-1 backdrop-blur-sm"
           >
-            {NAV_DEF.map((item) => {
-              const active = screen === item.id;
+            {PATHWAY_STEPS.map((item, idx) => {
+              const active = item.matches.includes(screen);
               return (
-                <button
-                  key={item.id}
-                  type="button"
-                  title={item.tip}
-                  onClick={() => onNavigate(item.id)}
-                  className={cn(
-                    "relative inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium whitespace-nowrap transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-400",
-                    active
-                      ? "bg-[#FAF5EC] text-[#0F1B33] font-semibold shadow-[0_2px_10px_rgba(0,0,0,0.22)]"
-                      : "text-ivory-100/80 hover:bg-white/10 hover:text-white"
-                  )}
-                >
-                  <span className={cn(active ? "text-amberbrand-700" : "text-gold-300/80")}>
-                    {item.icon}
-                  </span>
-                  <span>{t[item.key]}</span>
-                  {item.id === "changes" && hasPendingChange && (
-                    <span className="ml-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amberbrand-600 px-1 text-[10px] font-bold text-white shadow-sm">
-                      1
+                <React.Fragment key={item.id}>
+                  <button
+                    type="button"
+                    title={item.subHint}
+                    onClick={() => onNavigate(item.id)}
+                    className={cn(
+                      "relative inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium whitespace-nowrap transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-400",
+                      active
+                        ? "bg-[#FAF5EC] text-[#0F1B33] font-semibold shadow-[0_2px_10px_rgba(0,0,0,0.22)]"
+                        : "text-ivory-100/85 hover:bg-white/10 hover:text-white"
+                    )}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[9px] font-bold",
+                        active
+                          ? "bg-[#0F1B33] text-gold-300"
+                          : "bg-white/10 text-gold-300"
+                      )}
+                    >
+                      {item.stepNum === "Start" ? "★" : item.stepNum}
                     </span>
+                    <span>{t[item.key]}</span>
+                    {item.id === "changes" && hasPendingChange && (
+                      <span className="ml-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amberbrand-600 px-1 text-[10px] font-bold text-white shadow-sm">
+                        1
+                      </span>
+                    )}
+                  </button>
+                  {idx < PATHWAY_STEPS.length - 1 && (
+                    <ChevronRight aria-hidden="true" className="h-3.5 w-3.5 text-white/25 shrink-0" />
                   )}
-                </button>
+                </React.Fragment>
               );
             })}
           </nav>
 
-          {/* Right Friendly Status & Utilities */}
+          {/* Right Utilities + "What do you want to do?" Finder */}
           <div className="flex shrink-0 items-center gap-2">
+            {/* Instant Task Finder Dropdown */}
+            <div className="relative" ref={taskMenuRef}>
+              <button
+                type="button"
+                onClick={() => setTasksOpen((v) => !v)}
+                aria-expanded={tasksOpen}
+                className={cn(
+                  "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-[11px] font-semibold transition",
+                  tasksOpen
+                    ? "border-gold-300 bg-gold-400 text-navy-950"
+                    : "border-gold-300/45 bg-gold-400/15 text-gold-300 hover:bg-gold-400/25"
+                )}
+              >
+                <Compass className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">{t.quickTaskBtn}</span>
+                <span className="sm:hidden">Guide</span>
+              </button>
+
+              {tasksOpen && (
+                <div className="absolute right-0 mt-2 w-[340px] sm:w-[390px] rounded-2xl border border-[#DFD2BC] bg-white p-2.5 text-navy-900 shadow-[0_20px_50px_-12px_rgba(9,16,32,0.45)] z-50">
+                  <div className="px-2.5 py-1.5 border-b border-[#EFE5D5] mb-1.5">
+                    <div className="font-serif text-sm font-semibold text-navy-900">
+                      Jump right to any task
+                    </div>
+                    <div className="text-[11px] text-navy-700/70">
+                      No searching — pick what you need and we’ll take you straight there.
+                    </div>
+                  </div>
+                  <div className="space-y-1 max-h-[65vh] overflow-y-auto">
+                    {QUICK_TASKS.map((qt) => (
+                      <button
+                        key={qt.intent}
+                        type="button"
+                        onClick={() => handleTaskPick(qt.intent)}
+                        className="w-full flex items-start gap-2.5 rounded-xl px-2.5 py-2 text-left transition hover:bg-[#FAF5EC]"
+                      >
+                        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#FAF5EC] border border-[#E6DAC8]">
+                          {qt.icon}
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block text-xs font-semibold text-navy-900 leading-snug">
+                            {qt.label}
+                          </span>
+                          <span className="block text-[11px] text-navy-700/65">
+                            {qt.detail}
+                          </span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
             {activeDisruptionsCount > 0 ? (
               <button
                 type="button"
@@ -193,8 +398,8 @@ export const AppShell: React.FC<AppShellProps> = ({
             )}
 
             <span
-              title={isAmplify ? "Connected to AWS Amplify cloud backend" : "Changes saved automatically on this device"}
-              className="hidden sm:inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-1 text-[11px] font-medium text-ivory-200/90"
+              title={isAmplify ? "Connected to AWS Amplify cloud backend" : "Saved automatically on your device"}
+              className="hidden 2xl:inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-1 text-[11px] font-medium text-ivory-200/90"
             >
               {isAmplify ? (
                 <Cloud className="h-3 w-3 text-gold-300" />
@@ -227,9 +432,9 @@ export const AppShell: React.FC<AppShellProps> = ({
 
         {/* Scrollable tablet/mobile nav bar below xl */}
         <div className="xl:hidden border-t border-white/10 bg-[#0A1324]/90 px-4 py-2 overflow-x-auto">
-          <div className="flex items-center gap-1 min-w-max">
-            {NAV_DEF.map((item) => {
-              const active = screen === item.id;
+          <div className="flex items-center gap-1.5 min-w-max">
+            {PATHWAY_STEPS.map((item) => {
+              const active = item.matches.includes(screen);
               return (
                 <button
                   key={item.id}
@@ -239,10 +444,12 @@ export const AppShell: React.FC<AppShellProps> = ({
                     "inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-all",
                     active
                       ? "bg-[#FAF5EC] text-[#0F1B33] font-semibold"
-                      : "text-ivory-200/80 hover:bg-white/10 hover:text-white"
+                      : "text-ivory-200/85 hover:bg-white/10 hover:text-white"
                   )}
                 >
-                  {item.icon}
+                  <span aria-hidden="true" className="text-[10px] font-bold opacity-75">
+                    {item.stepNum === "Start" ? "★" : `${item.stepNum}.`}
+                  </span>
                   <span>{t[item.key]}</span>
                   {item.id === "changes" && hasPendingChange && (
                     <span className="rounded-full bg-amberbrand-600 px-1.5 text-[10px] font-bold text-white">
@@ -291,7 +498,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         </div>
       )}
 
-      {/* Main Open Studio Workspace */}
+      {/* Main Workspace */}
       <main
         className={cn(
           "flex-1 w-full",
