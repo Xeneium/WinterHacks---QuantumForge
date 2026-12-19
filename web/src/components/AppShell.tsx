@@ -8,16 +8,17 @@ import {
   ArrowLeftRight,
   Box,
   Download,
-  Sparkles,
-  Check,
   Globe,
   LogOut,
   AlertTriangle,
   Database,
   Cloud,
+  ArrowRight,
+  CheckCircle2,
 } from "lucide-react";
 import { cn } from "../lib/utils";
-import { Lang } from "../i18n";
+import { Lang, STRINGS } from "../i18n";
+import { BrandLogo } from "./BrandLogo";
 
 export type Screen = "overview" | "venue" | "3d" | "guests" | "rules" | "plan" | "changes" | "export";
 
@@ -44,23 +45,15 @@ interface AppShellProps {
   children: React.ReactNode;
 }
 
-const NAV_ITEMS: Array<{ id: Screen; label: string; icon: React.ReactNode }> = [
-  { id: "overview", label: "Overview", icon: <LayoutDashboard className="h-3.5 w-3.5" /> },
-  { id: "venue", label: "2D Plan", icon: <MapIcon className="h-3.5 w-3.5" /> },
-  { id: "3d", label: "3D Preview", icon: <Box className="h-3.5 w-3.5" /> },
-  { id: "guests", label: "Guests", icon: <Users className="h-3.5 w-3.5" /> },
-  { id: "rules", label: "Rules", icon: <SlidersHorizontal className="h-3.5 w-3.5" /> },
-  { id: "plan", label: "Seating Plan", icon: <Armchair className="h-3.5 w-3.5" /> },
-  { id: "changes", label: "Changes", icon: <ArrowLeftRight className="h-3.5 w-3.5" /> },
-  { id: "export", label: "Exports", icon: <Download className="h-3.5 w-3.5" /> },
-];
-
-const STEPPER_ITEMS: Array<{ id: Screen; label: string }> = [
-  { id: "venue", label: "Venue" },
-  { id: "guests", label: "Guests" },
-  { id: "rules", label: "Rules" },
-  { id: "plan", label: "Solve" },
-  { id: "changes", label: "Review" },
+const NAV_DEF: Array<{ id: Screen; key: string; icon: React.ReactNode; tip: string }> = [
+  { id: "overview", key: "nav_overview", icon: <LayoutDashboard className="h-3.5 w-3.5" />, tip: "Summary & create seating plan" },
+  { id: "venue", key: "nav_venue", icon: <MapIcon className="h-3.5 w-3.5" />, tip: "Edit tables, doors & warmth zones" },
+  { id: "3d", key: "nav_3d", icon: <Box className="h-3.5 w-3.5" />, tip: "Walk through the hall in 3D" },
+  { id: "guests", key: "nav_guests", icon: <Users className="h-3.5 w-3.5" />, tip: "Search guests, import CSV & set needs" },
+  { id: "rules", key: "nav_rules", icon: <SlidersHorizontal className="h-3.5 w-3.5" />, tip: "Keep-apart pairs & VIP table pins" },
+  { id: "plan", key: "nav_plan", icon: <Armchair className="h-3.5 w-3.5" />, tip: "Inspect tables, move guests & test surprises" },
+  { id: "changes", key: "nav_changes", icon: <ArrowLeftRight className="h-3.5 w-3.5" />, tip: "Late RSVPs, WhatsApp & Hindi share cards" },
+  { id: "export", key: "nav_export", icon: <Download className="h-3.5 w-3.5" />, tip: "Printable PDF, usher & caterer sheets" },
 ];
 
 export const AppShell: React.FC<AppShellProps> = ({
@@ -71,13 +64,10 @@ export const AppShell: React.FC<AppShellProps> = ({
   tableCount,
   totalCapacity,
   hasActivePlan,
-  planStatus,
   planVersion,
   hardConflicts = 0,
   activeDisruptionsCount = 0,
   hasPendingChange,
-  hasSavedVersions,
-  hasRules,
   isAmplify,
   userEmail,
   lang,
@@ -85,16 +75,29 @@ export const AppShell: React.FC<AppShellProps> = ({
   onSignOut,
   children,
 }) => {
-  const isStepDone = (id: Screen): boolean => {
-    if (id === "venue") return tableCount > 0;
-    if (id === "guests") return guestCount > 0;
-    if (id === "rules") return hasRules;
-    if (id === "plan") return hasActivePlan;
-    if (id === "changes") return hasSavedVersions && !hasPendingChange && hasActivePlan;
-    return false;
-  };
-
+  const t = STRINGS[lang];
   const is3d = screen === "3d";
+
+  // Single clear guided next-step CTA instead of a competing second progress bar
+  const nextStep: { label: string; target: Screen; tone: "amber" | "sage" | "red" } | null = (() => {
+    if (hardConflicts > 0 && screen !== "plan") {
+      return {
+        label: lang === "hi" ? "संघर्ष सुलझाएँ" : `Resolve ${hardConflicts} table conflict(s)`,
+        target: "plan",
+        tone: "red",
+      };
+    }
+    if (!hasActivePlan && screen !== "overview" && screen !== "plan") {
+      return { label: t.nextSolve, target: "overview", tone: "amber" };
+    }
+    if (hasPendingChange && screen !== "changes") {
+      return { label: t.nextReviewPending, target: "changes", tone: "amber" };
+    }
+    if (hasActivePlan && !hasPendingChange && hardConflicts === 0 && screen === "overview") {
+      return { label: t.nextReady, target: "export", tone: "sage" };
+    }
+    return null;
+  })();
 
   return (
     <div
@@ -103,26 +106,16 @@ export const AppShell: React.FC<AppShellProps> = ({
         is3d ? "bg-[#0D1628]" : "studio-canvas-bg"
       )}
     >
-      {/* Top Floating Midnight Command Bar */}
+      {/* Top Friendly Command Bar */}
       <header className="sticky top-0 z-40 w-full border-b border-gold-400/20 bg-[#0D172B]/95 backdrop-blur-md text-ivory-50 shadow-[0_10px_30px_-14px_rgba(9,16,32,0.55)]">
         <div className="mx-auto flex max-w-[1520px] items-center justify-between gap-3 px-4 py-2.5 sm:px-6 lg:px-8">
           {/* Brand Identity */}
           <button
             type="button"
             onClick={() => onNavigate("overview")}
-            className="flex shrink-0 items-center gap-2.5 text-left group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-400 rounded-xl pr-1"
+            className="flex shrink-0 items-center text-left group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-400 rounded-xl pr-1 transition-transform hover:scale-[1.01]"
           >
-            <span className="relative flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#D99B3D] to-[#9E6014] text-[#0D172B] shadow-[0_0_20px_rgba(217,155,61,0.32)] ring-1 ring-gold-300/60 transition-transform group-hover:scale-105">
-              <Sparkles className="h-4 w-4" />
-            </span>
-            <div className="leading-none">
-              <div className="font-serif text-[17px] font-semibold tracking-tight text-ivory-50">
-                Shaadi <span className="font-normal italic text-gold-300">Studio</span>
-              </div>
-              <div className="mt-1 hidden sm:block text-[10px] font-medium uppercase tracking-[0.18em] text-ivory-200/65">
-                {tableCount} Tables · {guestCount} Guests
-              </div>
-            </div>
+            <BrandLogo name={t.brandName} tagline={t.brandSubtitle} size="md" tone="light" />
           </button>
 
           {/* Center Horizontal Pill Navigation Dock (desktop) */}
@@ -130,12 +123,13 @@ export const AppShell: React.FC<AppShellProps> = ({
             aria-label="Primary application screens"
             className="hidden xl:flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.06] p-1 backdrop-blur-sm"
           >
-            {NAV_ITEMS.map((item) => {
+            {NAV_DEF.map((item) => {
               const active = screen === item.id;
               return (
                 <button
                   key={item.id}
                   type="button"
+                  title={item.tip}
                   onClick={() => onNavigate(item.id)}
                   className={cn(
                     "relative inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium whitespace-nowrap transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-400",
@@ -147,7 +141,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                   <span className={cn(active ? "text-amberbrand-700" : "text-gold-300/80")}>
                     {item.icon}
                   </span>
-                  <span>{item.label}</span>
+                  <span>{t[item.key]}</span>
                   {item.id === "changes" && hasPendingChange && (
                     <span className="ml-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amberbrand-600 px-1 text-[10px] font-bold text-white shadow-sm">
                       1
@@ -158,14 +152,26 @@ export const AppShell: React.FC<AppShellProps> = ({
             })}
           </nav>
 
-          {/* Right Live Telemetry & Utilities */}
+          {/* Right Friendly Status & Utilities */}
           <div className="flex shrink-0 items-center gap-2">
-            {/* Live Plan Status Chip */}
             {activeDisruptionsCount > 0 ? (
-              <span className="hidden md:inline-flex items-center gap-1.5 rounded-full border border-red-400/50 bg-red-500/20 px-2.5 py-1 text-[11px] font-semibold text-red-100">
+              <button
+                type="button"
+                onClick={() => onNavigate("plan")}
+                className="hidden md:inline-flex items-center gap-1.5 rounded-full border border-red-400/50 bg-red-500/20 px-2.5 py-1 text-[11px] font-semibold text-red-100 hover:bg-red-500/30 transition"
+              >
                 <AlertTriangle className="h-3 w-3 text-red-300 animate-pulse" />
-                {activeDisruptionsCount} disrupted
-              </span>
+                {t.disruptionActive} ({activeDisruptionsCount})
+              </button>
+            ) : hasPendingChange ? (
+              <button
+                type="button"
+                onClick={() => onNavigate("changes")}
+                className="hidden md:inline-flex items-center gap-1.5 rounded-full border border-amber-400/45 bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-100 hover:bg-amber-500/30 transition"
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-amber-300 animate-pulse" />
+                {t.reviewWaiting}
+              </button>
             ) : hasActivePlan ? (
               <span
                 className={cn(
@@ -175,29 +181,27 @@ export const AppShell: React.FC<AppShellProps> = ({
                     : "border-emerald-400/40 bg-emerald-500/15 text-emerald-100"
                 )}
               >
-                <span
-                  className={cn(
-                    "h-1.5 w-1.5 rounded-full",
-                    hardConflicts > 0 ? "bg-red-400 animate-pulse" : "bg-emerald-400"
-                  )}
-                />
-                {planStatus || "READY"}
+                <CheckCircle2 className={cn("h-3 w-3", hardConflicts > 0 ? "text-red-300" : "text-emerald-300")} />
+                {t.planReady}
                 {planVersion ? ` · v${planVersion}` : ""}
               </span>
             ) : (
               <span className="hidden md:inline-flex items-center gap-1.5 rounded-full border border-gold-300/30 bg-white/5 px-2.5 py-1 text-[11px] font-medium text-gold-300/95">
                 <span className="h-1.5 w-1.5 rounded-full bg-gold-400" />
-                Draft
+                {t.draftStatus}
               </span>
             )}
 
-            <span className="hidden sm:inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-1 text-[11px] font-medium text-ivory-200/85">
+            <span
+              title={isAmplify ? "Connected to AWS Amplify cloud backend" : "Changes saved automatically on this device"}
+              className="hidden sm:inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-1 text-[11px] font-medium text-ivory-200/90"
+            >
               {isAmplify ? (
                 <Cloud className="h-3 w-3 text-gold-300" />
               ) : (
-                <Database className="h-3 w-3 text-gold-300" />
+                <Database className="h-3 w-3 text-emerald-300" />
               )}
-              {isAmplify ? "Amplify" : "SQLite"}
+              {isAmplify ? t.cloudSynced : t.savedLocal}
             </span>
 
             <button
@@ -207,7 +211,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               className="inline-flex h-8 items-center gap-1 rounded-full border border-white/15 bg-white/[0.06] px-2.5 text-[11px] font-semibold text-ivory-100 transition hover:bg-white/15"
             >
               <Globe className="h-3 w-3 text-gold-300" />
-              {lang === "en" ? "EN" : "HI"}
+              {lang === "en" ? "EN" : "हिन्दी"}
             </button>
 
             <button
@@ -216,7 +220,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               className="inline-flex h-8 items-center gap-1 rounded-full border border-white/15 bg-white/[0.06] px-2.5 text-[11px] font-medium text-ivory-100 transition hover:bg-white/15"
             >
               <LogOut className="h-3 w-3" />
-              <span className="hidden sm:inline">{userEmail ? "Sign out" : "Login"}</span>
+              <span className="hidden sm:inline">{userEmail ? t.signOut : t.login}</span>
             </button>
           </div>
         </div>
@@ -224,7 +228,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         {/* Scrollable tablet/mobile nav bar below xl */}
         <div className="xl:hidden border-t border-white/10 bg-[#0A1324]/90 px-4 py-2 overflow-x-auto">
           <div className="flex items-center gap-1 min-w-max">
-            {NAV_ITEMS.map((item) => {
+            {NAV_DEF.map((item) => {
               const active = screen === item.id;
               return (
                 <button
@@ -239,7 +243,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                   )}
                 >
                   {item.icon}
-                  <span>{item.label}</span>
+                  <span>{t[item.key]}</span>
                   {item.id === "changes" && hasPendingChange && (
                     <span className="rounded-full bg-amberbrand-600 px-1.5 text-[10px] font-bold text-white">
                       1
@@ -252,65 +256,37 @@ export const AppShell: React.FC<AppShellProps> = ({
         </div>
       </header>
 
-      {/* Slim Editorial Sub-Header Ribbon (hidden on full-bleed 3D) */}
+      {/* Calm Event Context & Friendly Next-Step Bar (hidden on full-bleed 3D) */}
       {!is3d && (
-        <div className="border-b border-[#E7DCC9]/90 bg-[#FFFDF9]/80 backdrop-blur-xs">
-          <div className="mx-auto flex max-w-[1520px] flex-wrap items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:px-8">
+        <div className="border-b border-[#E7DCC9]/90 bg-[#FFFDF9]/85 backdrop-blur-xs">
+          <div className="mx-auto flex max-w-[1520px] flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6 lg:px-8">
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
               <h1 className="font-serif text-xl sm:text-2xl font-semibold tracking-tight text-navy-900">
-                Winter Wedding Seating
+                {t.headerTitle}
               </h1>
-              <span className="text-xs text-navy-700/65 tabular-nums">
-                {guestCount} guests · {tableCount} tables · {totalCapacity} seats ·{" "}
+              <span className="text-xs text-navy-700/70 tabular-nums">
+                {guestCount} guests · {tableCount} tables ({totalCapacity} seats) ·{" "}
                 <span className="font-medium text-amberbrand-700">{eventName}</span>
               </span>
             </div>
 
-            {/* Minimal Inline Workflow Progress Ribbon */}
-            <nav aria-label="Planning progress" className="hidden md:flex items-center gap-1">
-              {STEPPER_ITEMS.map((step, idx) => {
-                const active = screen === step.id || (screen === "overview" && step.id === "venue");
-                const done = isStepDone(step.id);
-                return (
-                  <React.Fragment key={step.id}>
-                    <button
-                      type="button"
-                      onClick={() => onNavigate(step.id)}
-                      className={cn(
-                        "group inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors",
-                        active
-                          ? "bg-navy-900 text-ivory-50"
-                          : done
-                          ? "text-sage-700 hover:bg-sage-50"
-                          : "text-navy-700/60 hover:bg-ivory-200/60 hover:text-navy-900"
-                      )}
-                    >
-                      <span
-                        className={cn(
-                          "flex h-4 w-4 items-center justify-center rounded-full text-[9px] font-bold transition-colors",
-                          active
-                            ? "bg-gold-400 text-navy-950"
-                            : done
-                            ? "bg-sage-600 text-white"
-                            : "border border-[#D8CBB4] bg-white text-navy-700"
-                        )}
-                      >
-                        {done && !active ? <Check className="h-2.5 w-2.5" /> : idx + 1}
-                      </span>
-                      <span>{step.label}</span>
-                    </button>
-                    {idx < STEPPER_ITEMS.length - 1 && (
-                      <span
-                        className={cn(
-                          "h-px w-4",
-                          done ? "bg-sage-500/60" : "bg-[#DFD2BC]"
-                        )}
-                      />
-                    )}
-                  </React.Fragment>
-                );
-              })}
-            </nav>
+            {nextStep && (
+              <button
+                type="button"
+                onClick={() => onNavigate(nextStep.target)}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition shadow-2xs",
+                  nextStep.tone === "red"
+                    ? "border-red-300 bg-red-50 text-red-800 hover:bg-red-100"
+                    : nextStep.tone === "sage"
+                    ? "border-emerald-300 bg-sage-50 text-sage-700 hover:bg-emerald-100"
+                    : "border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
+                )}
+              >
+                <span>{nextStep.label}</span>
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
         </div>
       )}

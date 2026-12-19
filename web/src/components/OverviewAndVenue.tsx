@@ -7,11 +7,13 @@ import {
   Box,
   CheckCircle2,
   Flame,
+  HeartHandshake,
   MessageSquareText,
   Play,
   ShieldCheck,
   Snowflake,
   Sparkles,
+  Users,
   Wind,
 } from "lucide-react";
 import { SeatingPlan, SeatingProblem, TableDerived, Venue } from "../generated/types";
@@ -65,6 +67,7 @@ export const OverviewAndVenue: React.FC<OverviewAndVenueProps> = ({
     controlledOnSelect?.(id);
   };
   const [categoryFilter, setCategoryFilter] = useState<TableCategory | "all">("all");
+  const [showTechStats, setShowTechStats] = useState(false);
 
   const counts = useMemo(() => computeLegendCounts(derivedTables), [derivedTables]);
   const hallCapacity = derivedTables.reduce((total, table) => total + (table.closed ? 0 : table.capacity), 0);
@@ -99,8 +102,8 @@ export const OverviewAndVenue: React.FC<OverviewAndVenueProps> = ({
   const accessibleSlots = derivedTables
     .filter((t) => !t.closed && t.accessible)
     .reduce((sum, t) => sum + (t.wheelchairSlots ?? 2), 0);
-  const accessPct =
-    accessibleSlots > 0 ? Math.min(100, Math.round(((accessibleSlots - Math.min(accessibleSlots, wheelchairGuests)) / accessibleSlots) * 100)) : 100;
+  const usedWheelchairPct =
+    accessibleSlots > 0 ? Math.min(100, Math.round((wheelchairGuests / accessibleSlots) * 100)) : 100;
 
   const conflictTableIds = new Set<string>();
   if (activePlan) {
@@ -143,16 +146,14 @@ export const OverviewAndVenue: React.FC<OverviewAndVenueProps> = ({
     (f) => f.kind === "door" || f.kind === "window" || f.kind === "tentFlap"
   );
 
-  // Circular gauge math
   const gaugeR = 30;
   const gaugeCirc = 2 * Math.PI * gaugeR;
   const gaugeOffset = gaugeCirc * (1 - seatedPct / 100);
 
   return (
     <div className="space-y-6">
-      {/* HERO ACTION COMMAND BAND (Above the Fold!) */}
+      {/* HERO WELCOME & ACTION BAND */}
       <section className="relative overflow-hidden rounded-3xl border border-gold-400/35 bg-gradient-to-br from-[#0F1B33] via-[#152544] to-[#1D3154] p-6 sm:p-7 text-ivory-50 shadow-[0_20px_50px_-24px_rgba(12,22,42,0.7)]">
-        {/* Ambient Brass Glow */}
         <div
           aria-hidden="true"
           className="pointer-events-none absolute -right-16 -top-20 h-64 w-64 rounded-full bg-[#D99B3D]/20 blur-3xl"
@@ -185,7 +186,7 @@ export const OverviewAndVenue: React.FC<OverviewAndVenueProps> = ({
                 <span className="font-serif text-lg font-bold tabular-nums leading-none text-white">
                   {activePlan ? `${seatedPct}%` : "—"}
                 </span>
-                <span className="mt-0.5 text-[9px] uppercase tracking-wider text-gold-300/80">
+                <span className="mt-0.5 text-[9px] uppercase tracking-wider text-gold-300/85">
                   {activePlan ? "seated" : "draft"}
                 </span>
               </div>
@@ -195,43 +196,51 @@ export const OverviewAndVenue: React.FC<OverviewAndVenueProps> = ({
               <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-[0.2em] text-gold-300">
                   <Sparkles className="h-3 w-3" />
-                  {mode === "overview" ? "Command Center" : "2D Floor Editor"}
+                  {mode === "overview" ? "Wedding Host Overview" : "Hall Layout Editor"}
                 </span>
                 {activePlan && (
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                  <button
+                    type="button"
+                    onClick={() => setShowTechStats((v) => !v)}
+                    title="Click to toggle technical solver metrics"
+                    className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold transition ${
                       hardConflicts === 0
-                        ? "bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-400/35"
+                        ? "bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-400/35 hover:bg-emerald-500/30"
                         : "bg-red-500/25 text-red-100 ring-1 ring-red-400/40"
                     }`}
                   >
                     <CheckCircle2 className="h-3 w-3" />
-                    {activePlan.status} · {activePlan.wallTimeSeconds?.toFixed(2)} s · v{activePlan.versionNumber}
-                  </span>
+                    {hardConflicts === 0 ? "Plan verified" : "Needs attention"} · v{activePlan.versionNumber}
+                  </button>
                 )}
               </div>
 
               <h2 className="font-serif text-2xl sm:text-3xl font-semibold tracking-tight text-white">
                 {activePlan
                   ? hardConflicts === 0
-                    ? "Every guest seated, zero rules broken"
-                    : `${hardConflicts} mandatory conflict(s) need attention`
-                  : "Ready to optimize your winter hall"}
+                    ? "Everyone has a seat — every family rule honored"
+                    : `${hardConflicts} guest comfort rule(s) need attention`
+                  : "Let’s arrange seats for everyone with care"}
               </h2>
 
-              <p className="max-w-xl text-sm text-ivory-200/80">
+              <p className="max-w-2xl text-sm text-ivory-200/85 leading-relaxed">
                 {activePlan
-                  ? `Warm requests unmet: ${warmUnmet}${
-                      activePlan.warmRequestsBestBound != null
-                        ? ` (solver best bound: ${activePlan.warmRequestsBestBound})`
-                        : ""
-                    } · Theoretical lower bound: ${activePlan.warmRequestLowerBound ?? 0}.`
-                  : `Seat all ${totalGuests} guests across ${derivedTables.length} tables (${hallCapacity} open places) respecting draught physics, wheelchair routes, and family politics.`}
+                  ? `${warmMet} of ${warmRequests} warmth preferences are near heaters — all grandparents, cold-sensitive elders, and wheelchair guests are safely placed first.`
+                  : `Click below to seat all ${totalGuests} guests across ${derivedTables.length} tables (${hallCapacity} chairs) while honoring warmth zones, step-free access, and family notes.`}
               </p>
+
+              {showTechStats && activePlan && (
+                <div className="pt-1 text-[11px] text-gold-300/80 tabular-nums">
+                  Solver engine: {activePlan.status} in {activePlan.wallTimeSeconds?.toFixed(2)}s · Warm wishes unmet:{" "}
+                  {warmUnmet}
+                  {activePlan.warmRequestsBestBound != null ? ` (solver bound ${activePlan.warmRequestsBestBound}` : ""}
+                  {activePlan.warmRequestLowerBound != null ? `, lower bound ${activePlan.warmRequestLowerBound})` : ")"}
+                </div>
+              )}
             </div>
           </div>
 
-          {/* Primary CTA + Quick Action Chips */}
+          {/* Primary CTA + Friendly Shortcut Links */}
           <div className="flex flex-col sm:flex-row lg:flex-col items-stretch sm:items-center lg:items-end gap-3 shrink-0">
             <Button
               size="lg"
@@ -240,18 +249,18 @@ export const OverviewAndVenue: React.FC<OverviewAndVenueProps> = ({
               className="h-12 rounded-2xl bg-gradient-to-r from-[#E0A13D] to-[#C2781A] px-7 text-[15px] font-semibold text-[#0F1B33] shadow-[0_10px_28px_-8px_rgba(224,161,61,0.55)] hover:from-[#EAA946] hover:to-[#CE8120]"
             >
               <Play className="h-4 w-4 fill-current" />
-              {busy ? "Solving..." : activePlan ? "Re-generate plan" : "Generate plan"}
+              {busy ? "Arranging seats..." : activePlan ? "Re-generate plan" : "Generate plan"}
             </Button>
 
             {onNavigate && (
               <div className="flex flex-wrap justify-start lg:justify-end gap-1.5">
                 <button
                   type="button"
-                  onClick={() => onNavigate("plan")}
+                  onClick={() => onNavigate("guests")}
                   className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.08] px-3 py-1 text-[11px] font-medium text-ivory-100 transition hover:bg-white/15"
                 >
-                  <Wind className="h-3 w-3 text-gold-300" />
-                  Live Disruption
+                  <Users className="h-3 w-3 text-gold-300" />
+                  Guests &amp; Needs
                 </button>
                 <button
                   type="button"
@@ -263,11 +272,19 @@ export const OverviewAndVenue: React.FC<OverviewAndVenueProps> = ({
                 </button>
                 <button
                   type="button"
+                  onClick={() => onNavigate("plan")}
+                  className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.08] px-3 py-1 text-[11px] font-medium text-ivory-100 transition hover:bg-white/15"
+                >
+                  <Wind className="h-3 w-3 text-gold-300" />
+                  Test Surprises
+                </button>
+                <button
+                  type="button"
                   onClick={() => onNavigate("3d")}
                   className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.08] px-3 py-1 text-[11px] font-medium text-ivory-100 transition hover:bg-white/15"
                 >
                   <Box className="h-3 w-3 text-gold-300" />
-                  3D Hall
+                  3D Tour
                   <ArrowUpRight className="h-3 w-3 opacity-70" />
                 </button>
               </div>
@@ -276,13 +293,12 @@ export const OverviewAndVenue: React.FC<OverviewAndVenueProps> = ({
         </div>
       </section>
 
-      {/* ASYMMETRIC BENTO KPI STRIP */}
+      {/* FRIENDLY 4-CARD SUMMARY STRIP */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* KPI 1: Capacity & Seated */}
         <div className="rounded-2xl border border-[#E6DAC8] bg-white p-4 sm:p-5 shadow-[0_6px_22px_-12px_rgba(15,27,51,0.12)] flex flex-col justify-between gap-3">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-navy-700/65">
-              Seated Guests
+            <span className="text-[11px] font-semibold uppercase tracking-[0.1em] text-navy-700/70">
+              Guests Seated
             </span>
             <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-50 text-amberbrand-700 ring-1 ring-amber-200/80">
               <Armchair className="h-4 w-4" />
@@ -291,7 +307,7 @@ export const OverviewAndVenue: React.FC<OverviewAndVenueProps> = ({
           <div>
             <div className="flex items-baseline gap-1.5 font-serif text-3xl font-semibold tabular-nums text-navy-900">
               {activePlan ? seatedCount : "Not run"}
-              <span className="font-sans text-xs font-medium text-navy-700/55">/ {totalGuests}</span>
+              <span className="font-sans text-xs font-medium text-navy-700/60">of {totalGuests} invited</span>
             </div>
             <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-ivory-200">
               <div
@@ -302,11 +318,10 @@ export const OverviewAndVenue: React.FC<OverviewAndVenueProps> = ({
           </div>
         </div>
 
-        {/* KPI 2: Warm-Seat Coverage */}
         <div className="rounded-2xl border border-[#E6DAC8] bg-white p-4 sm:p-5 shadow-[0_6px_22px_-12px_rgba(15,27,51,0.12)] flex flex-col justify-between gap-3">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-navy-700/65">
-              Warm Coverage
+            <span className="text-[11px] font-semibold uppercase tracking-[0.1em] text-navy-700/70">
+              Near Heaters
             </span>
             <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-100/80 text-amberbrand-700 ring-1 ring-amber-200">
               <Flame className="h-4 w-4" />
@@ -315,24 +330,27 @@ export const OverviewAndVenue: React.FC<OverviewAndVenueProps> = ({
           <div>
             <div className="flex items-baseline gap-1.5 font-serif text-3xl font-semibold tabular-nums text-navy-900">
               {activePlan ? `${warmPct}%` : `${counts.warm}`}
-              <span className="font-sans text-xs font-medium text-navy-700/55">
-                {activePlan ? `${warmMet}/${warmRequests} met` : "warm tables"}
+              <span className="font-sans text-xs font-medium text-navy-700/60">
+                {activePlan ? `${warmMet} of ${warmRequests} wishes` : "cozy warm tables"}
               </span>
             </div>
             <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-amber-100">
               <div
                 className="h-full rounded-full bg-amberbrand-600 transition-all duration-500"
-                style={{ width: `${activePlan ? warmPct : Math.round((counts.warm / Math.max(1, counts.totalTables)) * 100)}%` }}
+                style={{
+                  width: `${
+                    activePlan ? warmPct : Math.round((counts.warm / Math.max(1, counts.totalTables)) * 100)
+                  }%`,
+                }}
               />
             </div>
           </div>
         </div>
 
-        {/* KPI 3: Accessibility Readiness */}
         <div className="rounded-2xl border border-[#E6DAC8] bg-white p-4 sm:p-5 shadow-[0_6px_22px_-12px_rgba(15,27,51,0.12)] flex flex-col justify-between gap-3">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-navy-700/65">
-              Step-Free Slots
+            <span className="text-[11px] font-semibold uppercase tracking-[0.1em] text-navy-700/70">
+              Wheelchair-Ready
             </span>
             <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-50 text-sage-700 ring-1 ring-emerald-200">
               <Accessibility className="h-4 w-4" />
@@ -341,20 +359,19 @@ export const OverviewAndVenue: React.FC<OverviewAndVenueProps> = ({
           <div>
             <div className="flex items-baseline gap-1.5 font-serif text-3xl font-semibold tabular-nums text-navy-900">
               {counts.accessible}
-              <span className="font-sans text-xs font-medium text-navy-700/55">
-                tables · {wheelchairGuests}/{accessibleSlots} used
+              <span className="font-sans text-xs font-medium text-navy-700/60">
+                tables · {wheelchairGuests} of {accessibleSlots} spots used
               </span>
             </div>
             <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-emerald-100">
               <div
                 className="h-full rounded-full bg-sage-600 transition-all duration-500"
-                style={{ width: `${100 - accessPct + (wheelchairGuests > 0 ? 15 : 0)}%` }}
+                style={{ width: `${usedWheelchairPct}%` }}
               />
             </div>
           </div>
         </div>
 
-        {/* KPI 4: Rule Conflicts / Unseated */}
         <div
           className={`rounded-2xl border p-4 sm:p-5 shadow-[0_6px_22px_-12px_rgba(15,27,51,0.12)] flex flex-col justify-between gap-3 ${
             hardConflicts && hardConflicts > 0
@@ -363,8 +380,8 @@ export const OverviewAndVenue: React.FC<OverviewAndVenueProps> = ({
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-navy-700/65">
-              Rule Conflicts
+            <span className="text-[11px] font-semibold uppercase tracking-[0.1em] text-navy-700/70">
+              Comfort &amp; Safety
             </span>
             <span
               className={`flex h-8 w-8 items-center justify-center rounded-xl ring-1 ${
@@ -384,15 +401,20 @@ export const OverviewAndVenue: React.FC<OverviewAndVenueProps> = ({
             <div className="flex items-baseline gap-2 font-serif text-3xl font-semibold tabular-nums text-navy-900">
               {hardConflicts !== null ? hardConflicts : "—"}
               <span className="font-sans text-xs font-medium text-navy-700/60">
-                {unseatedCount !== null ? `${unseatedCount} unseated` : "awaiting solve"}
+                {unseatedCount !== null
+                  ? hardConflicts === 0
+                    ? "issues found"
+                    : "conflicts to fix"
+                  : "awaiting plan"}
               </span>
             </div>
-            <div className="mt-2.5 text-[11px] font-medium text-sage-700">
+            <div className="mt-2.5 text-[11px] font-medium text-sage-700 flex items-center gap-1">
+              <HeartHandshake className="h-3.5 w-3.5 shrink-0" />
               {hardConflicts === 0 && activePlan
-                ? "Verified by independent validator"
+                ? "All mandatory rules double-checked"
                 : hardConflicts && hardConflicts > 0
-                ? "Rebalance needed on Seating Plan"
-                : "Hard rules strictly enforced"}
+                ? "Click Test Surprises or Seating Plan to fix"
+                : "Elders, ramp & keep-apart protected"}
             </div>
           </div>
         </div>
@@ -405,8 +427,8 @@ export const OverviewAndVenue: React.FC<OverviewAndVenueProps> = ({
             <div className="flex items-center gap-2 text-red-800 font-semibold">
               <AlertTriangle className="h-5 w-5" />
               {runState.status === "UNKNOWN"
-                ? "Solver reached time limit without proving feasibility or infeasibility (UNKNOWN)"
-                : "No valid seating plan exists under current constraints (INFEASIBLE)"}
+                ? "Took too long to finish automatically — please choose a small adjustment below"
+                : "Every seat couldn’t fit under the current strict rules"}
             </div>
             <p className="text-sm text-red-900/90">{pendingDiagnosis.summary}</p>
             {(pendingDiagnosis.suggestions || []).length > 0 && (
@@ -429,16 +451,15 @@ export const OverviewAndVenue: React.FC<OverviewAndVenueProps> = ({
 
       {/* Gallery Floor Plan Studio Split */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
-        {/* Left Framed Map Card with Integrated Toolbar */}
         <div className="xl:col-span-8 overflow-hidden rounded-3xl border border-[#DFD2BC] bg-white shadow-[0_14px_38px_-18px_rgba(15,27,51,0.16)]">
-          {/* Integrated Map Chrome Bar */}
+          {/* Friendly Filter Toolbar */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EFE5D5] bg-[#FAF5EC] px-4 py-3 sm:px-5">
             <div className="flex items-center gap-2.5">
               <span className="h-2 w-2 rounded-full bg-amberbrand-600" />
-              <span className="text-xs font-bold uppercase tracking-[0.14em] text-navy-900">
-                {mode === "overview" ? "Winter Hall Preview" : "2D Architectural Editor"}
+              <span className="text-xs font-bold uppercase tracking-[0.12em] text-navy-900">
+                {mode === "overview" ? "Winter Hall Map" : "Edit Tables & Doors"}
               </span>
-              <span className="hidden sm:inline text-xs text-navy-700/55 tabular-nums">
+              <span className="hidden sm:inline text-xs text-navy-700/60 tabular-nums">
                 {derivedTables.length} tables · {hallCapacity} seats
               </span>
             </div>
@@ -542,9 +563,9 @@ export const OverviewAndVenue: React.FC<OverviewAndVenueProps> = ({
 
           {mode === "overview" && (
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#EFE5D5] bg-gradient-to-r from-[#FFFDF9] to-[#FBF3E4] px-5 py-3.5">
-              <div className="flex items-center gap-2 text-xs text-navy-700">
+              <div className="flex items-center gap-2 text-xs text-navy-800">
                 <Badge variant="neutral" className="font-semibold">Tip</Badge>
-                Select any numbered table to inspect guests, warmth score, and rule compliance in the right drawer.
+                Click any numbered table on the picture to see who sits there and why it fits them.
               </div>
               {onNavigate && (
                 <button
@@ -552,7 +573,7 @@ export const OverviewAndVenue: React.FC<OverviewAndVenueProps> = ({
                   onClick={() => onNavigate("plan")}
                   className="inline-flex items-center gap-1 text-xs font-semibold text-amberbrand-700 hover:text-amber-900"
                 >
-                  Open interactive planner <ArrowUpRight className="h-3.5 w-3.5" />
+                  Open seating &amp; move guests <ArrowUpRight className="h-3.5 w-3.5" />
                 </button>
               )}
             </div>
@@ -560,8 +581,13 @@ export const OverviewAndVenue: React.FC<OverviewAndVenueProps> = ({
 
           {mode === "venue" && doors.length > 0 && (
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#EFE5D5] bg-[#FFFDF9] px-5 py-3.5">
-              <div className="text-xs font-semibold uppercase tracking-wider text-navy-800">
-                Doors &amp; Draught Sources
+              <div>
+                <div className="text-xs font-semibold text-navy-900">
+                  Doors &amp; Cold Air Sources
+                </div>
+                <div className="text-[11px] text-navy-700/65">
+                  Toggle a door closed to remove nearby draught risk automatically.
+                </div>
               </div>
               <div className="flex flex-wrap gap-2">
                 {doors.map((d) => {
@@ -575,7 +601,7 @@ export const OverviewAndVenue: React.FC<OverviewAndVenueProps> = ({
                       onClick={() => toggleDoorOpen(d.id)}
                     >
                       <Flame className="h-3.5 w-3.5" />
-                      {d.name}: {open ? "Open (Close)" : "Closed (Open)"}
+                      {d.name}: {open ? "Open (click to close)" : "Closed (click to open)"}
                     </Button>
                   );
                 })}
@@ -584,7 +610,7 @@ export const OverviewAndVenue: React.FC<OverviewAndVenueProps> = ({
           )}
         </div>
 
-        {/* Right Sticky Luxury Inspector */}
+        {/* Right Sticky Friendly Table Inspector */}
         <div className="xl:col-span-4 xl:sticky xl:top-20">
           <TableDetailPanel
             table={selectedTable}

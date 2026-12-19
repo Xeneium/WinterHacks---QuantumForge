@@ -32,6 +32,7 @@ import { formatTableLabel } from "../lib/hallData";
 import { aggregateMoveArrows, computeZeroShuffleStats } from "../lib/moveArrows";
 import { cn } from "../lib/utils";
 import { MiniDiffHallSvg } from "./MiniDiffHallSvg";
+import { BrandMark } from "./BrandLogo";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Card, CardContent } from "./ui/card";
@@ -72,6 +73,14 @@ const SAMPLE_WHATSAPP_MESSAGES = [
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/);
   return ((parts[0]?.[0] || "") + (parts[1]?.[0] || "")).toUpperCase() || "G";
+}
+
+function friendlyLevelLabel(level?: string | null): string {
+  if (level === "L0") return "Open seats used · 0 existing moved";
+  if (level === "L1") return "Gentle nearby adjustment";
+  if (level === "L2") return "Warm-zone adjustment";
+  if (level === "L3") return "Full gentle rebalance";
+  return level || "Updated layout";
 }
 
 export const ChangesView: React.FC<ChangesViewProps> = ({
@@ -126,6 +135,17 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
     () => new Map(problem.parties.map((p) => [p.id, p.name])),
     [problem.parties]
   );
+
+  const friendlyPartyName = (partyId?: string | null, guestName?: string): string => {
+    if (partyId && partyMap.has(partyId)) {
+      return partyMap.get(partyId)!;
+    }
+    if (guestName) {
+      const cleaned = guestName.replace(/\s+#\d+$/, "").replace(/\s+\(\+\d+\)$/, "").trim();
+      if (cleaned) return cleaned;
+    }
+    return partyId || "—";
+  };
 
   const { changedTableIds, changedTableCounts } = useMemo(() => {
     const ids = new Set<string>();
@@ -765,7 +785,7 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
                 </span>
               </div>
               <Badge variant="success" className="bg-emerald-500/25 border-emerald-400/35 text-emerald-100">
-                Repair Level {diff.levelUsed}
+                {friendlyLevelLabel(diff.levelUsed)}
               </Badge>
             </div>
           )}
@@ -867,7 +887,7 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
                   </span>
                   Revised plan
                 </span>
-                <span className="text-[11px] text-navy-700/60 tabular-nums">Level {diff.levelUsed}</span>
+                <span className="text-[11px] text-navy-700/60 tabular-nums">{friendlyLevelLabel(diff.levelUsed)}</span>
               </div>
               <div className="p-3 flex-1 studio-blueprint-bg">
                 <MiniDiffHallSvg
@@ -965,7 +985,7 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
                           </div>
                         </td>
                         <td className="px-4 py-2.5 text-navy-700/80">
-                          {m.partyId ? partyMap.get(m.partyId) || m.partyId : "—"}
+                          {friendlyPartyName(m.partyId, m.guestName)}
                         </td>
                         <td className="px-4 py-2.5 tabular-nums font-medium text-navy-900">
                           {m.toTableId
@@ -1078,8 +1098,9 @@ export const ChangesView: React.FC<ChangesViewProps> = ({
                 {/* Mobile Wedding Invite Card Preview */}
                 <div className="mx-auto max-w-sm overflow-hidden rounded-3xl border-2 border-[#D4B475]/80 bg-white shadow-[0_16px_34px_-14px_rgba(15,27,51,0.28)]">
                   <div className="bg-gradient-to-br from-[#0F1B33] to-[#1D3154] px-5 py-4 text-center text-ivory-50">
-                    <div className="text-[10px] font-bold uppercase tracking-[0.22em] text-gold-300">
-                      ❖ Winter Hall Seating Invite ❖
+                    <div className="flex items-center justify-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.2em] text-gold-300">
+                      <BrandMark size={18} />
+                      <span>Baithak · Seating Invite</span>
                     </div>
                     <div className="mt-1 font-serif text-xl font-semibold text-white">
                       {cardData.partyName}

@@ -87,7 +87,7 @@ export function App() {
       <main className="min-h-screen flex items-center justify-center bg-ivory-100 p-6">
         <Card className="max-w-md w-full">
           <CardHeader>
-            <CardTitle>Shaadi Seating Solver</CardTitle>
+            <CardTitle>Baithak · Shaadi Seating</CardTitle>
           </CardHeader>
           <CardContent className="text-sm text-navy-700/80">
             {errorMsg ? (
@@ -223,6 +223,7 @@ export function App() {
       {screen === "guests" && (
         <GuestsView
           problem={appState.problem}
+          derivedTables={appState.derivedTables}
           activePlan={appState.activePlan}
           busy={busy}
           onImportCsv={(file) => runAction(() => apiClient.importGuestsCsv(file))}
@@ -284,7 +285,12 @@ export function App() {
         />
       )}
 
-      {screen === "export" && <ExportView versions={appState.versions} />}
+      {screen === "export" && (
+        <ExportView
+          versions={appState.versions}
+          hasActivePlan={Boolean(appState.activePlan)}
+        />
+      )}
     </AppShell>
   );
 }

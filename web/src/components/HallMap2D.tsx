@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import { Flame, Snowflake, Accessibility, Armchair, Lock } from "lucide-react";
 import { Guest, SeatingPlan, TableDerived, VenueFeature } from "../generated/types";
 import {
@@ -83,7 +83,9 @@ export const HallMap2D: React.FC<HallMap2DProps> = ({
   compact = false,
   showLegend = true,
 }) => {
+  const [hoveredTableId, setHoveredTableId] = useState<string | null>(null);
   const counts = computeLegendCounts(tables);
+  const hoveredTable = hoveredTableId ? tables.find((t) => t.id === hoveredTableId) || null : null;
 
   // Count seated guests per table
   const seatedByTable = new Map<string, number>();
@@ -350,6 +352,8 @@ export const HallMap2D: React.FC<HallMap2DProps> = ({
               <g
                 key={t.id}
                 onClick={() => onSelectTable(t.id)}
+                onMouseEnter={() => setHoveredTableId(t.id)}
+                onMouseLeave={() => setHoveredTableId((cur) => (cur === t.id ? null : cur))}
                 style={{ cursor: "pointer", opacity: dimmed ? 0.25 : 1 }}
                 role="button"
                 tabIndex={0}
@@ -361,6 +365,9 @@ export const HallMap2D: React.FC<HallMap2DProps> = ({
                   }
                 }}
               >
+                <title>
+                  {`${t.name} (${style.label}) · ${seatedCount}/${t.capacity} seated · Warmth ${t.warmth.toFixed(1)}/10`}
+                </title>
                 {/* Decorative chair dots around circle */}
                 {Array.from({ length: Math.min(8, t.capacity) }).map((_, ci) => {
                   const ang = (ci / Math.min(8, t.capacity)) * Math.PI * 2;
@@ -532,6 +539,19 @@ export const HallMap2D: React.FC<HallMap2DProps> = ({
           })()}
         </svg>
       </div>
+      {!compact && (
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] text-navy-700/75">
+          {hoveredTable ? (
+            <span className="font-medium text-navy-900">
+              {hoveredTable.name} · {CATEGORY_STYLE[classifyTable(hoveredTable)].label} ·{" "}
+              {seatedByTable.get(hoveredTable.id) || 0}/{hoveredTable.capacity} seats · Cozy{" "}
+              {hoveredTable.warmth.toFixed(1)}/10 — click to inspect
+            </span>
+          ) : (
+            <span>Hover or click any table to inspect seats, warmth, and accessibility details.</span>
+          )}
+        </div>
+      )}
     </div>
   );
 };

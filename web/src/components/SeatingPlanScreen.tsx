@@ -5,13 +5,16 @@ import {
   CheckCircle2,
   DoorOpen,
   Flame,
+  Hand,
   Play,
   RotateCcw,
+  Search,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
   UserX,
   Wind,
+  X,
   ZapOff,
 } from "lucide-react";
 import { ActiveDisruption } from "../amplifyClient";
@@ -57,8 +60,10 @@ export const SeatingPlanScreen: React.FC<SeatingPlanScreenProps> = ({
     derivedTables[0]?.id || null
   );
   const [categoryFilter, setCategoryFilter] = useState<TableCategory | "all">("all");
+  const [guestFilter, setGuestFilter] = useState("");
   const [moveGuestId, setMoveGuestId] = useState<string>(problem.guests[0]?.id || "");
   const [targetTableId, setTargetTableId] = useState<string>(derivedTables[0]?.id || "");
+  const [mapPickMode, setMapPickMode] = useState(false);
   const [validationResult, setValidationResult] = useState<{
     guestId: string;
     targetTableId: string;
@@ -82,6 +87,16 @@ export const SeatingPlanScreen: React.FC<SeatingPlanScreenProps> = ({
 
   const tableMap = useMemo(() => new Map(derivedTables.map((t) => [t.id, t])), [derivedTables]);
   const partyMap = useMemo(() => new Map(problem.parties.map((p) => [p.id, p.name])), [problem.parties]);
+  const guestMap = useMemo(() => new Map(problem.guests.map((g) => [g.id, g])), [problem.guests]);
+
+  const filteredMoveGuests = useMemo(() => {
+    const q = guestFilter.trim().toLowerCase();
+    if (!q) return problem.guests;
+    return problem.guests.filter((g) => {
+      const pname = (partyMap.get(g.partyId) || "").toLowerCase();
+      return g.name.toLowerCase().includes(q) || pname.includes(q);
+    });
+  }, [problem.guests, guestFilter, partyMap]);
 
   const unseatedGuests = useMemo(() => {
     if (!activePlan) return problem.guests;
@@ -147,15 +162,19 @@ export const SeatingPlanScreen: React.FC<SeatingPlanScreenProps> = ({
     };
   }, [derivedTables, problem.guests, activePlan]);
 
-  const handleCheckMove = async () => {
-    if (!moveGuestId || !targetTableId) return;
-    const res = await onValidateEdit(moveGuestId, targetTableId);
+  const validateAndRecordMove = async (gid: string, tid: string) => {
+    if (!gid || !tid) return;
+    const res = await onValidateEdit(gid, tid);
     setValidationResult({
-      guestId: moveGuestId,
-      targetTableId,
+      guestId: gid,
+      targetTableId: tid,
       valid: res.valid,
       violations: res.violations,
     });
+  };
+
+  const handleCheckMove = async () => {
+    await validateAndRecordMove(moveGuestId, targetTableId);
   };
 
   const handleConfirmMove = async () => {
@@ -163,11 +182,29 @@ export const SeatingPlanScreen: React.FC<SeatingPlanScreenProps> = ({
     await onCommitEdit(validationResult.guestId, validationResult.targetTableId);
     setSelectedTableId(validationResult.targetTableId);
     setValidationResult(null);
+    setMapPickMode(false);
   };
+
+  const handleStartMapMove = (guest: Guest) => {
+    setMoveGuestId(guest.id);
+    setValidationResult(null);
+    setMapPickMode(true);
+  };
+
+  const handleSelectTableFromMap = async (tid: string) => {
+    setSelectedTableId(tid);
+    setTargetTableId(tid);
+    if (mapPickMode && activePlan && moveGuestId) {
+      await validateAndRecordMove(moveGuestId, tid);
+    }
+  };
+
+  const movingGuest = guestMap.get(moveGuestId);
+  const movingFromTable = activePlan && movingGuest ? activePlan.assignments[movingGuest.id]?.tableId : null;
 
   return (
     <div className="space-y-5">
-      {/* Compact Studio Header Strip */}
+      {/* Friendly Studio Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2.5">
@@ -181,30 +218,30 @@ export const SeatingPlanScreen: React.FC<SeatingPlanScreenProps> = ({
                     ? "success"
                     : "danger"
                 }
-                className="px-2.5 py-1 text-xs tabular-nums"
+                className="px-2.5 py-1 text-xs"
               >
-                {activePlan.status} · {activePlan.wallTimeSeconds?.toFixed(2)} s
-                {activePlan.solverGap != null && ` · gap ${(activePlan.solverGap * 100).toFixed(1)}%`}
+                {hardViolations.length === 0 ? "Verified plan" : `${hardViolations.length} issue(s)`} · v
+                {activePlan.versionNumber}
               </Badge>
             )}
             {activePlan && (
               <button
                 type="button"
                 onClick={() => setShowMissedWarm((v) => !v)}
-                className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-900 hover:bg-amber-100 transition"
+                className="inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-medium text-amber-900 hover:bg-amber-100 transition"
               >
                 <Flame className="h-3.5 w-3.5 text-amberbrand-600" />
-                Warm: {warmStats.totalRequests - warmStats.missed.length}/{warmStats.totalRequests}
+                {warmStats.totalRequests - warmStats.missed.length} of {warmStats.totalRequests} near heaters
                 {warmStats.missed.length > 0 && (
                   <span className="underline underline-offset-2 ml-0.5">
-                    ({warmStats.missed.length} missed)
+                    (see {warmStats.missed.length} waiting)
                   </span>
                 )}
               </button>
             )}
           </div>
           <p className="text-xs sm:text-sm text-navy-700/75">
-            Inspect every table, simulate live winter venue surprises, and validate manual moves beside the map.
+            Tap any table to see its guests &amp; reasons, click <strong>Move</strong> on a guest to switch tables safely, or test winter surprises below.
           </p>
         </div>
 
@@ -214,28 +251,28 @@ export const SeatingPlanScreen: React.FC<SeatingPlanScreenProps> = ({
           className="h-10 rounded-xl bg-navy-900 px-5 text-ivory-50 hover:bg-navy-800 shadow-sm"
         >
           <Play className="h-3.5 w-3.5 fill-current text-gold-300" />
-          {busy ? "Solving..." : activePlan ? "Re-solve plan" : "Generate plan"}
+          {busy ? "Arranging..." : activePlan ? "Re-solve plan" : "Generate plan"}
         </Button>
       </div>
 
-      {/* Expandable Warm-Seat Missed Guests Drawer */}
+      {/* Expandable Warm-Seat Waiting Guests Drawer */}
       {showMissedWarm && activePlan && (
         <div className="rounded-2xl border border-amber-200 bg-white p-4 shadow-sm space-y-2 text-xs">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <div className="font-semibold text-navy-900 flex items-center gap-1.5">
               <Flame className="h-4 w-4 text-amberbrand-600" />
-              Warm-seat allocation ({warmStats.warmSeats} warm seats for {warmStats.totalRequests} requests · lower bound {activePlan.warmRequestLowerBound ?? 0})
+              Warm tables hold {warmStats.warmSeats} seats for {warmStats.totalRequests} wishes — grandparents &amp; high-need guests are seated near heaters first.
             </div>
             <button
               type="button"
               onClick={() => setShowMissedWarm(false)}
-              className="text-amberbrand-700 font-semibold hover:underline"
+              className="text-amberbrand-700 font-semibold hover:underline shrink-0"
             >
-              Close
+              Hide
             </button>
           </div>
           {warmStats.missed.length === 0 ? (
-            <p className="text-sage-700 font-medium">Every warm-seat request was placed in a warm table.</p>
+            <p className="text-sage-700 font-medium">Every warmth preference was placed right next to a heater.</p>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 max-h-36 overflow-y-auto">
               {warmStats.missed.map(({ guest, assignedTableId }) => (
@@ -256,7 +293,7 @@ export const SeatingPlanScreen: React.FC<SeatingPlanScreenProps> = ({
         </div>
       )}
 
-      {/* Sleek Dark Hardware Deck: Live Venue Disruption Simulator */}
+      {/* Friendly Dark Playground: What-If Venue Surprises */}
       {onDisruption && (
         <section
           data-testid="disruption-bar"
@@ -276,8 +313,8 @@ export const SeatingPlanScreen: React.FC<SeatingPlanScreenProps> = ({
               </span>
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-bold uppercase tracking-[0.14em] text-ivory-50">
-                    Live Disruption Simulator
+                  <span className="text-xs font-bold uppercase tracking-[0.12em] text-ivory-50">
+                    What-If Venue Playground
                   </span>
                   <span
                     className={cn(
@@ -294,12 +331,12 @@ export const SeatingPlanScreen: React.FC<SeatingPlanScreenProps> = ({
                       )}
                     />
                     {activeDisruptions.length > 0
-                      ? `${activeDisruptions.length} active · ${disruptedTableIds.size} impacted`
-                      : "All zones nominal"}
+                      ? `${activeDisruptions.length} surprise active · ${disruptedTableIds.size} table(s) affected`
+                      : "All doors & heaters steady"}
                   </span>
                 </div>
-                <p className="mt-0.5 text-[11px] text-ivory-200/65 truncate">
-                  Toggle heaters or the baraat door to watch exposed tables pulse and rebalance with minimal moves.
+                <p className="mt-0.5 text-[11px] text-ivory-200/70">
+                  Simulate a heater going out or the baraat door opening — watch affected tables pulse, then fix with minimum moves.
                 </p>
               </div>
             </div>
@@ -358,7 +395,7 @@ export const SeatingPlanScreen: React.FC<SeatingPlanScreenProps> = ({
                   className="rounded-xl bg-gradient-to-r from-[#E0A13D] to-[#C2781A] text-[#0F1B33] font-semibold hover:from-[#EAA946] hover:to-[#CE8120]"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
-                  {busy ? "Rebalancing..." : "Rebalance Minimal Moves"}
+                  {busy ? "Fixing..." : "Rebalance Minimal Moves"}
                 </Button>
               )}
 
@@ -377,7 +414,7 @@ export const SeatingPlanScreen: React.FC<SeatingPlanScreenProps> = ({
             </div>
           </div>
 
-          {/* Integrated Zero-Shuffle Pledge Telemetry Strip */}
+          {/* Honest Zero-Shuffle Pledge Telemetry Strip */}
           {zeroShuffle && reviewDiff && (
             <div
               data-testid="zero-shuffle-badge"
@@ -386,11 +423,19 @@ export const SeatingPlanScreen: React.FC<SeatingPlanScreenProps> = ({
               <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-emerald-50">
                 <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-300">
                   <ShieldCheck className="h-4 w-4 shrink-0" />
-                  Zero-Shuffle Pledge
+                  Zero-Shuffle Pledge:
                 </span>
                 <span className="tabular-nums">
-                  <strong className="text-white">{zeroShuffle.kept} / {zeroShuffle.totalExisting}</strong> kept at promised table
+                  <strong className="text-white">{zeroShuffle.kept} / {zeroShuffle.totalExisting}</strong> existing guests kept at their promised table
                 </span>
+                {reviewDiff.addedGuestCount > 0 && (
+                  <>
+                    <span className="text-emerald-300/40">•</span>
+                    <span className="tabular-nums">
+                      <strong className="text-emerald-200">+{reviewDiff.addedGuestCount}</strong> new RSVP guest(s) placed
+                    </span>
+                  </>
+                )}
                 <span className="text-emerald-300/40">•</span>
                 <span className="tabular-nums">
                   <strong className="text-amber-200">{zeroShuffle.movedGuests}</strong> moved ({zeroShuffle.movedParties}{" "}
@@ -417,7 +462,7 @@ export const SeatingPlanScreen: React.FC<SeatingPlanScreenProps> = ({
                     onClick={() => onDecideRepair(true)}
                     className="rounded-lg bg-emerald-500 text-navy-950 font-semibold hover:bg-emerald-400"
                   >
-                    Approve Moves
+                    Approve Change
                   </Button>
                   <Button
                     size="sm"
@@ -426,7 +471,7 @@ export const SeatingPlanScreen: React.FC<SeatingPlanScreenProps> = ({
                     onClick={() => onDecideRepair(false)}
                     className="rounded-lg border border-white/20 text-ivory-100 hover:bg-white/10 hover:text-white"
                   >
-                    Reject
+                    Discard
                   </Button>
                 </div>
               )}
@@ -440,7 +485,7 @@ export const SeatingPlanScreen: React.FC<SeatingPlanScreenProps> = ({
         <div className="rounded-2xl border border-red-300 bg-red-50/90 px-4 py-3 text-xs text-red-900 space-y-1">
           <div className="flex items-center gap-2 font-semibold text-red-800">
             <ShieldAlert className="h-4 w-4 shrink-0" />
-            {hardViolations.length} hard-rule conflict(s) highlighted on the floor plan
+            {hardViolations.length} comfort or safety rule(s) need attention (highlighted in red on the map)
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-0.5 pl-6">
             {hardViolations.slice(0, 8).map((v, idx) => (
@@ -453,10 +498,94 @@ export const SeatingPlanScreen: React.FC<SeatingPlanScreenProps> = ({
         </div>
       )}
 
-      {/* MAIN STUDIO CANVAS: Framed Blueprint Map (8) + Sticky Luxury Table Inspector (4) */}
+      {/* Active Click-to-Move Banner right above the map */}
+      {mapPickMode && movingGuest && (
+        <div className="rounded-2xl border-2 border-amberbrand-600 bg-gradient-to-r from-amber-50 to-[#FFFDF9] p-4 shadow-md space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-amberbrand-600 text-white shrink-0">
+                <Hand className="h-4 w-4" />
+              </span>
+              <div>
+                <div className="font-semibold text-navy-900 text-sm">
+                  Picking a new table for {movingGuest.name}
+                  {movingFromTable && (
+                    <span className="font-normal text-navy-700/75">
+                      {" "}
+                      (currently at {formatTableLabel(movingFromTable)})
+                    </span>
+                  )}
+                </div>
+                <div className="text-[11px] text-navy-700/75">
+                  Click any table on the floor plan below — we will check every rule before moving them.
+                </div>
+              </div>
+            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setMapPickMode(false);
+                setValidationResult(null);
+              }}
+              className="rounded-xl"
+            >
+              <X className="h-3.5 w-3.5" /> Cancel move
+            </Button>
+          </div>
+
+          {validationResult && (
+            <div
+              className={cn(
+                "flex flex-wrap items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5",
+                validationResult.valid
+                  ? "border-emerald-300 bg-sage-50 text-sage-700"
+                  : "border-red-300 bg-red-50 text-red-800"
+              )}
+            >
+              {validationResult.valid ? (
+                <>
+                  <div className="flex items-center gap-2 font-semibold">
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                    Safe! {movingGuest.name} can move to{" "}
+                    {formatTableLabel(
+                      tableMap.get(validationResult.targetTableId)?.id || validationResult.targetTableId
+                    )}
+                    .
+                  </div>
+                  <Button size="sm" variant="sage" disabled={busy} onClick={handleConfirmMove} className="rounded-xl">
+                    Apply Move Here
+                  </Button>
+                </>
+              ) : (
+                <div className="space-y-1">
+                  <div className="flex items-center gap-1.5 font-semibold">
+                    <AlertTriangle className="h-4 w-4 shrink-0" />
+                    Blocked at{" "}
+                    {formatTableLabel(
+                      tableMap.get(validationResult.targetTableId)?.id || validationResult.targetTableId
+                    )}
+                    :
+                  </div>
+                  {validationResult.violations.map((v, i) => (
+                    <div key={i}>• {v.message}</div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* MAIN STUDIO CANVAS: Map (8) + Sticky Explainable Table Inspector (4) */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
         <div className="xl:col-span-8 space-y-4">
-          <div className="overflow-hidden rounded-3xl border border-[#DFD2BC] bg-white shadow-[0_14px_38px_-18px_rgba(15,27,51,0.16)]">
+          <div
+            className={cn(
+              "overflow-hidden rounded-3xl border bg-white shadow-[0_14px_38px_-18px_rgba(15,27,51,0.16)] transition",
+              mapPickMode ? "border-amberbrand-600 ring-2 ring-amber-300/60" : "border-[#DFD2BC]"
+            )}
+          >
             <div className="p-4 studio-blueprint-bg">
               <HallMap2D
                 tables={derivedTables}
@@ -464,10 +593,7 @@ export const SeatingPlanScreen: React.FC<SeatingPlanScreenProps> = ({
                 guests={problem.guests}
                 activePlan={activePlan}
                 selectedTableId={selectedTableId}
-                onSelectTable={(tid) => {
-                  setSelectedTableId(tid);
-                  setTargetTableId(tid);
-                }}
+                onSelectTable={handleSelectTableFromMap}
                 categoryFilter={categoryFilter}
                 onChangeFilter={setCategoryFilter}
                 conflictTableIds={conflictTableIds}
@@ -477,19 +603,19 @@ export const SeatingPlanScreen: React.FC<SeatingPlanScreenProps> = ({
             </div>
           </div>
 
-          {/* Inline Studio Quick-Move & Validation Dock (always visible beside the map) */}
+          {/* Searchable Quick Move & Rule Validator Dock */}
           <div className="rounded-3xl border border-[#DFD2BC] bg-white p-4 sm:p-5 shadow-[0_10px_28px_-16px_rgba(15,27,51,0.14)] space-y-3 text-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-100 text-amberbrand-700">
-                  <ArrowRightLeft className="h-3.5 w-3.5" />
+                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-100 text-amberbrand-700">
+                  <ArrowRightLeft className="h-4 w-4" />
                 </span>
                 <div>
                   <h3 className="font-serif text-base font-semibold leading-tight text-navy-900">
-                    Quick Move &amp; Rule Validator
+                    Move a Guest Safely
                   </h3>
-                  <p className="text-[11px] text-navy-700/65">
-                    Test any seat change against mandatory hard rules before committing.
+                  <p className="text-[11px] text-navy-700/70">
+                    Pick a guest here (or click <strong>Move</strong> on any guest card in the right panel) to check rules before moving.
                   </p>
                 </div>
               </div>
@@ -506,10 +632,36 @@ export const SeatingPlanScreen: React.FC<SeatingPlanScreenProps> = ({
             ) : (
               <>
                 <div className="grid grid-cols-1 md:grid-cols-[1fr_1fr_auto] gap-3 items-end">
-                  <div>
-                    <label htmlFor="move-guest-select" className="block font-semibold text-navy-900 mb-1">
-                      Guest
-                    </label>
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <label htmlFor="move-guest-select" className="font-semibold text-navy-900">
+                        Guest
+                      </label>
+                      <div className="relative w-40">
+                        <Search className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 h-3 w-3 text-navy-700/45" />
+                        <input
+                          type="text"
+                          aria-label="Filter guests in dropdown"
+                          placeholder="Filter name..."
+                          value={guestFilter}
+                          onChange={(e) => {
+                            const nextQ = e.target.value;
+                            setGuestFilter(nextQ);
+                            const q = nextQ.trim().toLowerCase();
+                            const firstMatch = problem.guests.find(
+                              (g) =>
+                                g.name.toLowerCase().includes(q) ||
+                                (partyMap.get(g.partyId) || "").toLowerCase().includes(q)
+                            );
+                            if (firstMatch) {
+                              setMoveGuestId(firstMatch.id);
+                              setValidationResult(null);
+                            }
+                          }}
+                          className="h-6 w-full rounded-lg border border-[#E6DAC8] bg-[#FAF5EC] pl-6 pr-2 text-[11px]"
+                        />
+                      </div>
+                    </div>
                     <select
                       id="move-guest-select"
                       className="h-10 w-full rounded-xl border border-[#DFD2BC] bg-[#FFFDF9] px-3 text-xs"
@@ -519,7 +671,7 @@ export const SeatingPlanScreen: React.FC<SeatingPlanScreenProps> = ({
                         setValidationResult(null);
                       }}
                     >
-                      {problem.guests.map((g) => (
+                      {filteredMoveGuests.map((g) => (
                         <option key={g.id} value={g.id}>
                           {g.name} (
                           {activePlan.assignments[g.id]
@@ -530,8 +682,9 @@ export const SeatingPlanScreen: React.FC<SeatingPlanScreenProps> = ({
                       ))}
                     </select>
                   </div>
+
                   <div>
-                    <label htmlFor="move-table-select" className="block font-semibold text-navy-900 mb-1">
+                    <label htmlFor="move-table-select" className="block font-semibold text-navy-900 mb-1.5">
                       Target table
                     </label>
                     <select
@@ -551,9 +704,21 @@ export const SeatingPlanScreen: React.FC<SeatingPlanScreenProps> = ({
                       ))}
                     </select>
                   </div>
-                  <div className="flex items-center gap-2">
+
+                  <div className="flex flex-wrap items-center gap-2">
                     <Button size="sm" variant="outline" disabled={busy} onClick={handleCheckMove} className="h-10 rounded-xl px-4">
                       Check move
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant={mapPickMode ? "default" : "outline"}
+                      disabled={busy}
+                      onClick={() => setMapPickMode((v) => !v)}
+                      className="h-10 rounded-xl px-3"
+                      title="Click a table right on the hall map"
+                    >
+                      <Hand className="h-3.5 w-3.5" />
+                      {mapPickMode ? "Picking..." : "Pick on map"}
                     </Button>
                     {validationResult?.valid && (
                       <Button size="sm" variant="sage" disabled={busy} onClick={handleConfirmMove} className="h-10 rounded-xl px-4">
@@ -563,7 +728,7 @@ export const SeatingPlanScreen: React.FC<SeatingPlanScreenProps> = ({
                   </div>
                 </div>
 
-                {validationResult && (
+                {!mapPickMode && validationResult && (
                   <div
                     role="status"
                     className={cn(
@@ -613,7 +778,7 @@ export const SeatingPlanScreen: React.FC<SeatingPlanScreenProps> = ({
           </div>
         </div>
 
-        {/* Sticky Luxury Table Inspector */}
+        {/* Sticky Explainable Table Inspector */}
         <div className="xl:col-span-4 xl:sticky xl:top-20">
           <TableDetailPanel
             table={selectedTable}
@@ -621,6 +786,8 @@ export const SeatingPlanScreen: React.FC<SeatingPlanScreenProps> = ({
             activePlan={activePlan}
             onPrevTable={goPrevTable}
             onNextTable={goNextTable}
+            onMoveGuest={activePlan ? handleStartMapMove : undefined}
+            movingGuestId={mapPickMode ? moveGuestId : null}
           />
         </div>
       </div>

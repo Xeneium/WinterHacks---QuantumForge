@@ -18,6 +18,7 @@ import { isAmplifyLive } from "../amplifyClient";
 import { TableDerived } from "../generated/types";
 import { buildLockedHallTables, classifyTable, computeLegendCounts, parseTableNumber } from "../lib/hallData";
 import { cn } from "../lib/utils";
+import { BrandLogo, BrandMark } from "./BrandLogo";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./ui/dialog";
 import { SaathiWelcome } from "./SaathiWelcome";
 
@@ -255,13 +256,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({
               e.preventDefault();
               scrollToId("hero");
             }}
-            className="flex items-center gap-2.5 text-ivory-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D9A441] rounded-md"
+            className="flex items-center text-ivory-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D9A441] rounded-xl"
           >
-            <GoldStar className="h-5 w-5" />
-            <span className="h-4 w-px bg-white/25" aria-hidden="true" />
-            <span className="font-serif text-base sm:text-xl font-semibold tracking-tight whitespace-nowrap">
-              Shaadi Seating Solver
-            </span>
+            <BrandLogo name="Baithak" tagline="Shaadi Seating" size="sm" tone="light" />
           </a>
 
           <nav aria-label="Landing sections" className="hidden md:flex items-center gap-7 text-sm text-ivory-100/90">
@@ -825,7 +822,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       {/* Navy Footer */}
       <footer className="bg-[#0F1B33] text-ivory-200 py-5 border-t border-gold-400/20">
         <div className="mx-auto max-w-[1360px] px-6 flex items-center justify-center gap-4 text-xs">
-          <GoldStar className="h-4 w-4" />
+          <BrandMark size={24} />
+          <span className="font-serif font-semibold text-ivory-50">Baithak</span>
           <span className="text-white/25">|</span>
           <button type="button" onClick={() => setInfoModal("about")} className="hover:text-white">
             About
@@ -846,12 +844,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>
-              {infoModal === "about" ? "About Shaadi Seating Solver" : "Privacy & Demo Data"}
+              {infoModal === "about" ? "About Baithak · Shaadi Seating Solver" : "Privacy & Demo Data"}
             </DialogTitle>
           </DialogHeader>
           <p className="text-sm text-navy-700/85 leading-relaxed">
             {infoModal === "about"
-              ? "Shaadi Seating Solver is a Winter Hacks hackathon prototype built to plan winter wedding seating across 56 tables while respecting wheelchair accessibility, warmth/draught zones, and family rules."
+              ? "Baithak (Shaadi Seating Solver) helps wedding hosts seat every guest across warm, accessible, and draught-aware tables while gently adapting to last-minute RSVPs."
               : "This local workspace uses seeded demo data (400 synthetic guests across 56 tables). No real personal guest data is collected or stored."}
           </p>
         </DialogContent>
