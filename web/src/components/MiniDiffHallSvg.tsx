@@ -2,10 +2,17 @@ import React from "react";
 import { TableDerived } from "../generated/types";
 import { classifyTable, formatShortTableId, parseTableNumber, TableCategory } from "../lib/hallData";
 
+export interface MiniMoveArrow {
+  fromTableId: string;
+  toTableId: string;
+  count: number;
+}
+
 interface MiniDiffHallSvgProps {
   tables: TableDerived[];
   highlightTableIds: Set<string>;
   highlightCounts?: Map<string, number>;
+  moveArrows?: MiniMoveArrow[];
 }
 
 const RING_COLOR: Record<TableCategory, string> = {
@@ -19,6 +26,7 @@ export const MiniDiffHallSvg: React.FC<MiniDiffHallSvgProps> = ({
   tables,
   highlightTableIds,
   highlightCounts,
+  moveArrows = [],
 }) => {
   const vw = 700;
   const vh = 470;
@@ -141,6 +149,53 @@ export const MiniDiffHallSvg: React.FC<MiniDiffHallSvgProps> = ({
             </g>
           );
         })}
+
+        {moveArrows.length > 0 && (
+          <g aria-label="Relocation arrows" pointerEvents="none">
+            <defs>
+              <marker
+                id="miniMoveArrowHead"
+                viewBox="0 0 10 10"
+                refX="8"
+                refY="5"
+                markerWidth="5.5"
+                markerHeight="5.5"
+                orient="auto-start-reverse"
+              >
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#B45309" />
+              </marker>
+            </defs>
+            {moveArrows.map((arr, i) => {
+              const pos = (tid: string) => {
+                const idx = Math.max(0, Math.min(55, parseTableNumber(tid) - 1));
+                return {
+                  x: startX + (idx % 8) * stepX,
+                  y: startY + Math.floor(idx / 8) * stepY,
+                };
+              };
+              const p1 = pos(arr.fromTableId);
+              const p2 = pos(arr.toTableId);
+              const dx = p2.x - p1.x;
+              const dy = p2.y - p1.y;
+              const dist = Math.hypot(dx, dy) || 1;
+              const curve = Math.min(34, Math.max(14, dist * 0.22));
+              const mx = (p1.x + p2.x) / 2 - (dy / dist) * curve;
+              const my = (p1.y + p2.y) / 2 + (dx / dist) * curve;
+              return (
+                <path
+                  key={`${arr.fromTableId}-${arr.toTableId}-${i}`}
+                  d={`M ${p1.x} ${p1.y} Q ${mx} ${my} ${p2.x} ${p2.y}`}
+                  fill="none"
+                  stroke="#B45309"
+                  strokeWidth="2.4"
+                  strokeDasharray="6 4"
+                  markerEnd="url(#miniMoveArrowHead)"
+                  className="shaadi-move-arrow"
+                />
+              );
+            })}
+          </g>
+        )}
       </svg>
     </div>
   );

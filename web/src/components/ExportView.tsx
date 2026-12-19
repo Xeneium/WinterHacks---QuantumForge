@@ -30,8 +30,8 @@ export const ExportView: React.FC<ExportViewProps> = ({ versions }) => {
             { href: "/api/exports/usher.csv", title: "Usher sheet", detail: "Guest arrival lookup · CSV", icon: Download },
             { href: "/api/exports/table-cards.txt", title: "Table cards", detail: "Names grouped by table · TXT", icon: Printer },
           ].map(({ href, title, detail, icon: Icon }) => (
-            <a key={href} href={href} download className="group flex min-h-40 flex-col justify-between rounded-2xl border border-[#e4d4bb] bg-gradient-to-br from-white to-[#fbf4e9] p-5 transition-all hover:-translate-y-0.5 hover:border-[#c99347] hover:shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amberbrand-600">
-              <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#f5e7d0] text-[#9b611c]"><Icon className="h-5 w-5" /></span>
+            <a key={href} href={href} download className="group flex min-h-40 flex-col justify-between rounded-2xl border border-[#DFD2BC] bg-gradient-to-br from-white to-[#FAF3E6] p-5 transition-all hover:-translate-y-0.5 hover:border-amberbrand-600 hover:shadow-[0_14px_28px_-14px_rgba(15,27,51,0.22)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amberbrand-600">
+              <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#0F1B33] text-gold-300 shadow-sm"><Icon className="h-5 w-5" /></span>
               <span className="block"><strong className="block font-serif text-lg text-navy-900">{title}</strong><span className="text-xs text-navy-700/75">{detail}</span></span>
               <span className="text-xs font-semibold text-amberbrand-700 group-hover:underline">Download →</span>
             </a>
@@ -46,7 +46,7 @@ export const ExportView: React.FC<ExportViewProps> = ({ versions }) => {
             Saved plan versions ({versions.length})
           </CardTitle>
           <CardDescription>
-            Note: local FastAPI state is in memory and resets when the backend restarts; export your files to keep a copy.
+            Local FastAPI state is persisted to SQLite across restarts (AWS DynamoDB in Amplify mode). Export printable copies anytime.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-2.5 text-xs">

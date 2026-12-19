@@ -10,6 +10,10 @@ dist/
 amplify_outputs.json
 .amplify/
 cdk.out/
+.local_state/
+*.db
+*.db-wal
+*.db-shm
 *.log
 *.tmp
 tmp_*.json

@@ -3,17 +3,20 @@ import {
   Accessibility,
   AlertTriangle,
   Armchair,
+  ArrowUpRight,
+  Box,
   CheckCircle2,
   Flame,
+  MessageSquareText,
   Play,
-  ShieldAlert,
+  ShieldCheck,
   Snowflake,
   Sparkles,
-  Users,
-  UserX,
+  Wind,
 } from "lucide-react";
 import { SeatingPlan, SeatingProblem, TableDerived, Venue } from "../generated/types";
 import { computeLegendCounts, TableCategory } from "../lib/hallData";
+import { Screen } from "./AppShell";
 import { HallMap2D } from "./HallMap2D";
 import { TableDetailPanel } from "./TableDetailPanel";
 import { Badge } from "./ui/badge";
@@ -35,6 +38,7 @@ interface OverviewAndVenueProps {
   onSolve: () => Promise<void>;
   onSaveVenue: (venue: Venue) => Promise<void>;
   onApplyRelaxation: (kind: string, params: Record<string, unknown>) => Promise<void>;
+  onNavigate?: (s: Screen) => void;
 }
 
 export const OverviewAndVenue: React.FC<OverviewAndVenueProps> = ({
@@ -50,6 +54,7 @@ export const OverviewAndVenue: React.FC<OverviewAndVenueProps> = ({
   onSolve,
   onSaveVenue,
   onApplyRelaxation,
+  onNavigate,
 }) => {
   const [localSelectedId, setLocalSelectedId] = useState<string | null>(
     derivedTables[16]?.id || derivedTables[0]?.id || null
@@ -77,11 +82,25 @@ export const OverviewAndVenue: React.FC<OverviewAndVenueProps> = ({
   };
 
   const totalGuests = problem.guests.length;
-  const seatedCount = activePlan ? Object.keys(activePlan.assignments).length : null;
-  const unseatedCount = seatedCount !== null ? Math.max(0, totalGuests - seatedCount) : null;
+  const seatedCount = activePlan ? Object.keys(activePlan.assignments).length : 0;
+  const unseatedCount = activePlan ? Math.max(0, totalGuests - seatedCount) : null;
+  const seatedPct = totalGuests > 0 && activePlan ? Math.round((seatedCount / totalGuests) * 100) : 0;
+
   const hardConflicts = activePlan
     ? activePlan.violations.filter((v) => v.severity === "HARD").length
     : null;
+
+  const warmRequests = problem.guests.filter((g) => g.prefersWarm).length;
+  const warmUnmet = activePlan?.warmRequestsUnmet ?? 0;
+  const warmMet = activePlan ? Math.max(0, warmRequests - warmUnmet) : 0;
+  const warmPct = warmRequests > 0 && activePlan ? Math.round((warmMet / warmRequests) * 100) : 0;
+
+  const wheelchairGuests = problem.guests.filter((g) => g.wheelchair).length;
+  const accessibleSlots = derivedTables
+    .filter((t) => !t.closed && t.accessible)
+    .reduce((sum, t) => sum + (t.wheelchairSlots ?? 2), 0);
+  const accessPct =
+    accessibleSlots > 0 ? Math.min(100, Math.round(((accessibleSlots - Math.min(accessibleSlots, wheelchairGuests)) / accessibleSlots) * 100)) : 100;
 
   const conflictTableIds = new Set<string>();
   if (activePlan) {
@@ -124,63 +143,259 @@ export const OverviewAndVenue: React.FC<OverviewAndVenueProps> = ({
     (f) => f.kind === "door" || f.kind === "window" || f.kind === "tentFlap"
   );
 
+  // Circular gauge math
+  const gaugeR = 30;
+  const gaugeCirc = 2 * Math.PI * gaugeR;
+  const gaugeOffset = gaugeCirc * (1 - seatedPct / 100);
+
   return (
     <div className="space-y-6">
-      {/* Stat Cards */}
-      <div className="overview-stats grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card className="bg-ivory-50">
-          <CardContent className="p-4 flex items-center gap-3.5">
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-100 text-amberbrand-700">
-              <Users className="h-5 w-5" />
-            </span>
-            <div>
-              <div className="text-xs font-medium text-navy-700/70">Guests</div>
-              <div className="font-serif text-2xl font-semibold text-navy-900">{totalGuests}</div>
-            </div>
-          </CardContent>
-        </Card>
+      {/* HERO ACTION COMMAND BAND (Above the Fold!) */}
+      <section className="relative overflow-hidden rounded-3xl border border-gold-400/35 bg-gradient-to-br from-[#0F1B33] via-[#152544] to-[#1D3154] p-6 sm:p-7 text-ivory-50 shadow-[0_20px_50px_-24px_rgba(12,22,42,0.7)]">
+        {/* Ambient Brass Glow */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-16 -top-20 h-64 w-64 rounded-full bg-[#D99B3D]/20 blur-3xl"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -bottom-24 left-1/3 h-56 w-56 rounded-full bg-[#4B7F52]/18 blur-3xl"
+        />
 
-        <Card className="bg-sage-50/70">
-          <CardContent className="p-4 flex items-center gap-3.5">
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-sage-100 text-sage-700">
-              <Armchair className="h-5 w-5" />
-            </span>
-            <div>
-              <div className="text-xs font-medium text-navy-700/70">Seated</div>
-              <div className="font-serif text-2xl font-semibold text-navy-900">
-                {seatedCount !== null ? seatedCount : "Not run"}
+        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
+          <div className="flex items-start sm:items-center gap-5">
+            {/* Circular Readiness Gauge */}
+            <div className="relative shrink-0 h-20 w-20 flex items-center justify-center">
+              <svg viewBox="0 0 76 76" className="h-20 w-20 -rotate-90">
+                <circle cx="38" cy="38" r={gaugeR} fill="none" stroke="rgba(255,255,255,0.12)" strokeWidth="6" />
+                <circle
+                  cx="38"
+                  cy="38"
+                  r={gaugeR}
+                  fill="none"
+                  stroke={hardConflicts && hardConflicts > 0 ? "#F87171" : activePlan ? "#D9A441" : "#64748B"}
+                  strokeWidth="6"
+                  strokeLinecap="round"
+                  strokeDasharray={gaugeCirc}
+                  strokeDashoffset={gaugeOffset}
+                  className="transition-all duration-700 ease-out"
+                />
+              </svg>
+              <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
+                <span className="font-serif text-lg font-bold tabular-nums leading-none text-white">
+                  {activePlan ? `${seatedPct}%` : "—"}
+                </span>
+                <span className="mt-0.5 text-[9px] uppercase tracking-wider text-gold-300/80">
+                  {activePlan ? "seated" : "draft"}
+                </span>
               </div>
             </div>
-          </CardContent>
-        </Card>
 
-        <Card className="bg-red-50/50">
-          <CardContent className="p-4 flex items-center gap-3.5">
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-red-100 text-red-700">
-              <UserX className="h-5 w-5" />
-            </span>
-            <div>
-              <div className="text-xs font-medium text-navy-700/70">Unseated</div>
-              <div className="font-serif text-2xl font-semibold text-navy-900">
-                {unseatedCount !== null ? unseatedCount : "Not run"}
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-[0.2em] text-gold-300">
+                  <Sparkles className="h-3 w-3" />
+                  {mode === "overview" ? "Command Center" : "2D Floor Editor"}
+                </span>
+                {activePlan && (
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                      hardConflicts === 0
+                        ? "bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-400/35"
+                        : "bg-red-500/25 text-red-100 ring-1 ring-red-400/40"
+                    }`}
+                  >
+                    <CheckCircle2 className="h-3 w-3" />
+                    {activePlan.status} · {activePlan.wallTimeSeconds?.toFixed(2)} s · v{activePlan.versionNumber}
+                  </span>
+                )}
               </div>
-            </div>
-          </CardContent>
-        </Card>
 
-        <Card className="bg-white">
-          <CardContent className="p-4 flex items-center gap-3.5">
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-ivory-200 text-navy-800">
-              <ShieldAlert className="h-5 w-5" />
-            </span>
-            <div>
-              <div className="text-xs font-medium text-navy-700/70">Rule conflicts</div>
-              <div className="font-serif text-2xl font-semibold text-navy-900">
-                {hardConflicts !== null ? hardConflicts : "Not run"}
-              </div>
+              <h2 className="font-serif text-2xl sm:text-3xl font-semibold tracking-tight text-white">
+                {activePlan
+                  ? hardConflicts === 0
+                    ? "Every guest seated, zero rules broken"
+                    : `${hardConflicts} mandatory conflict(s) need attention`
+                  : "Ready to optimize your winter hall"}
+              </h2>
+
+              <p className="max-w-xl text-sm text-ivory-200/80">
+                {activePlan
+                  ? `Warm requests unmet: ${warmUnmet}${
+                      activePlan.warmRequestsBestBound != null
+                        ? ` (solver best bound: ${activePlan.warmRequestsBestBound})`
+                        : ""
+                    } · Theoretical lower bound: ${activePlan.warmRequestLowerBound ?? 0}.`
+                  : `Seat all ${totalGuests} guests across ${derivedTables.length} tables (${hallCapacity} open places) respecting draught physics, wheelchair routes, and family politics.`}
+              </p>
             </div>
-          </CardContent>
-        </Card>
+          </div>
+
+          {/* Primary CTA + Quick Action Chips */}
+          <div className="flex flex-col sm:flex-row lg:flex-col items-stretch sm:items-center lg:items-end gap-3 shrink-0">
+            <Button
+              size="lg"
+              disabled={busy}
+              onClick={onSolve}
+              className="h-12 rounded-2xl bg-gradient-to-r from-[#E0A13D] to-[#C2781A] px-7 text-[15px] font-semibold text-[#0F1B33] shadow-[0_10px_28px_-8px_rgba(224,161,61,0.55)] hover:from-[#EAA946] hover:to-[#CE8120]"
+            >
+              <Play className="h-4 w-4 fill-current" />
+              {busy ? "Solving..." : activePlan ? "Re-generate plan" : "Generate plan"}
+            </Button>
+
+            {onNavigate && (
+              <div className="flex flex-wrap justify-start lg:justify-end gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onNavigate("plan")}
+                  className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.08] px-3 py-1 text-[11px] font-medium text-ivory-100 transition hover:bg-white/15"
+                >
+                  <Wind className="h-3 w-3 text-gold-300" />
+                  Live Disruption
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate("changes")}
+                  className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.08] px-3 py-1 text-[11px] font-medium text-ivory-100 transition hover:bg-white/15"
+                >
+                  <MessageSquareText className="h-3 w-3 text-gold-300" />
+                  WhatsApp RSVP
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate("3d")}
+                  className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.08] px-3 py-1 text-[11px] font-medium text-ivory-100 transition hover:bg-white/15"
+                >
+                  <Box className="h-3 w-3 text-gold-300" />
+                  3D Hall
+                  <ArrowUpRight className="h-3 w-3 opacity-70" />
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* ASYMMETRIC BENTO KPI STRIP */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {/* KPI 1: Capacity & Seated */}
+        <div className="rounded-2xl border border-[#E6DAC8] bg-white p-4 sm:p-5 shadow-[0_6px_22px_-12px_rgba(15,27,51,0.12)] flex flex-col justify-between gap-3">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-navy-700/65">
+              Seated Guests
+            </span>
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-50 text-amberbrand-700 ring-1 ring-amber-200/80">
+              <Armchair className="h-4 w-4" />
+            </span>
+          </div>
+          <div>
+            <div className="flex items-baseline gap-1.5 font-serif text-3xl font-semibold tabular-nums text-navy-900">
+              {activePlan ? seatedCount : "Not run"}
+              <span className="font-sans text-xs font-medium text-navy-700/55">/ {totalGuests}</span>
+            </div>
+            <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-ivory-200">
+              <div
+                className="h-full rounded-full bg-navy-900 transition-all duration-500"
+                style={{ width: `${seatedPct}%` }}
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* KPI 2: Warm-Seat Coverage */}
+        <div className="rounded-2xl border border-[#E6DAC8] bg-white p-4 sm:p-5 shadow-[0_6px_22px_-12px_rgba(15,27,51,0.12)] flex flex-col justify-between gap-3">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-navy-700/65">
+              Warm Coverage
+            </span>
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-100/80 text-amberbrand-700 ring-1 ring-amber-200">
+              <Flame className="h-4 w-4" />
+            </span>
+          </div>
+          <div>
+            <div className="flex items-baseline gap-1.5 font-serif text-3xl font-semibold tabular-nums text-navy-900">
+              {activePlan ? `${warmPct}%` : `${counts.warm}`}
+              <span className="font-sans text-xs font-medium text-navy-700/55">
+                {activePlan ? `${warmMet}/${warmRequests} met` : "warm tables"}
+              </span>
+            </div>
+            <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-amber-100">
+              <div
+                className="h-full rounded-full bg-amberbrand-600 transition-all duration-500"
+                style={{ width: `${activePlan ? warmPct : Math.round((counts.warm / Math.max(1, counts.totalTables)) * 100)}%` }}
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* KPI 3: Accessibility Readiness */}
+        <div className="rounded-2xl border border-[#E6DAC8] bg-white p-4 sm:p-5 shadow-[0_6px_22px_-12px_rgba(15,27,51,0.12)] flex flex-col justify-between gap-3">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-navy-700/65">
+              Step-Free Slots
+            </span>
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-emerald-50 text-sage-700 ring-1 ring-emerald-200">
+              <Accessibility className="h-4 w-4" />
+            </span>
+          </div>
+          <div>
+            <div className="flex items-baseline gap-1.5 font-serif text-3xl font-semibold tabular-nums text-navy-900">
+              {counts.accessible}
+              <span className="font-sans text-xs font-medium text-navy-700/55">
+                tables · {wheelchairGuests}/{accessibleSlots} used
+              </span>
+            </div>
+            <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-emerald-100">
+              <div
+                className="h-full rounded-full bg-sage-600 transition-all duration-500"
+                style={{ width: `${100 - accessPct + (wheelchairGuests > 0 ? 15 : 0)}%` }}
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* KPI 4: Rule Conflicts / Unseated */}
+        <div
+          className={`rounded-2xl border p-4 sm:p-5 shadow-[0_6px_22px_-12px_rgba(15,27,51,0.12)] flex flex-col justify-between gap-3 ${
+            hardConflicts && hardConflicts > 0
+              ? "border-red-300 bg-red-50/75"
+              : "border-emerald-200/90 bg-gradient-to-br from-white to-sage-50/70"
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-navy-700/65">
+              Rule Conflicts
+            </span>
+            <span
+              className={`flex h-8 w-8 items-center justify-center rounded-xl ring-1 ${
+                hardConflicts && hardConflicts > 0
+                  ? "bg-red-100 text-red-700 ring-red-200"
+                  : "bg-sage-100 text-sage-700 ring-emerald-200"
+              }`}
+            >
+              {hardConflicts && hardConflicts > 0 ? (
+                <AlertTriangle className="h-4 w-4" />
+              ) : (
+                <ShieldCheck className="h-4 w-4" />
+              )}
+            </span>
+          </div>
+          <div>
+            <div className="flex items-baseline gap-2 font-serif text-3xl font-semibold tabular-nums text-navy-900">
+              {hardConflicts !== null ? hardConflicts : "—"}
+              <span className="font-sans text-xs font-medium text-navy-700/60">
+                {unseatedCount !== null ? `${unseatedCount} unseated` : "awaiting solve"}
+              </span>
+            </div>
+            <div className="mt-2.5 text-[11px] font-medium text-sage-700">
+              {hardConflicts === 0 && activePlan
+                ? "Verified by independent validator"
+                : hardConflicts && hardConflicts > 0
+                ? "Rebalance needed on Seating Plan"
+                : "Hard rules strictly enforced"}
+            </div>
+          </div>
+        </div>
       </div>
 
       {/* Infeasible / Unknown Banner */}
@@ -212,99 +427,87 @@ export const OverviewAndVenue: React.FC<OverviewAndVenueProps> = ({
         </Card>
       )}
 
-      {/* Hall Map + Selected Table Panel */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="text-sm font-semibold text-navy-900">
-          {mode === "overview" ? "Winter Hall floor plan" : "Edit the 2D venue plan"}
-        </div>
+      {/* Gallery Floor Plan Studio Split */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+        {/* Left Framed Map Card with Integrated Toolbar */}
+        <div className="xl:col-span-8 overflow-hidden rounded-3xl border border-[#DFD2BC] bg-white shadow-[0_14px_38px_-18px_rgba(15,27,51,0.16)]">
+          {/* Integrated Map Chrome Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EFE5D5] bg-[#FAF5EC] px-4 py-3 sm:px-5">
+            <div className="flex items-center gap-2.5">
+              <span className="h-2 w-2 rounded-full bg-amberbrand-600" />
+              <span className="text-xs font-bold uppercase tracking-[0.14em] text-navy-900">
+                {mode === "overview" ? "Winter Hall Preview" : "2D Architectural Editor"}
+              </span>
+              <span className="hidden sm:inline text-xs text-navy-700/55 tabular-nums">
+                {derivedTables.length} tables · {hallCapacity} seats
+              </span>
+            </div>
 
-        {/* Computed Legend Filter Strip */}
-        <div className="flex flex-wrap items-center gap-1.5 text-xs">
-          <button
-            type="button"
-            onClick={() => setCategoryFilter("all")}
-            className={`rounded-full border px-2.5 py-1 font-medium ${
-              categoryFilter === "all"
-                ? "border-navy-900 bg-navy-900 text-ivory-50"
-                : "border-ivory-300 bg-white text-navy-800"
-            }`}
-          >
-            All ({counts.totalTables})
-          </button>
-          <button
-            type="button"
-            onClick={() => setCategoryFilter(categoryFilter === "warm" ? "all" : "warm")}
-            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 font-medium ${
-              categoryFilter === "warm"
-                ? "border-amberbrand-600 bg-amberbrand-600 text-white"
-                : "border-amber-300 bg-amber-50 text-amber-900"
-            }`}
-          >
-            <Flame className="h-3 w-3" /> Warm ({counts.warm})
-          </button>
-          <button
-            type="button"
-            onClick={() => setCategoryFilter(categoryFilter === "draughty" ? "all" : "draughty")}
-            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 font-medium ${
-              categoryFilter === "draughty"
-                ? "border-sky-700 bg-sky-700 text-white"
-                : "border-sky-300 bg-sky-50 text-sky-900"
-            }`}
-          >
-            <Snowflake className="h-3 w-3" /> Draughty ({counts.draughty})
-          </button>
-          <button
-            type="button"
-            onClick={() => setCategoryFilter(categoryFilter === "accessible" ? "all" : "accessible")}
-            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 font-medium ${
-              categoryFilter === "accessible"
-                ? "border-sage-600 bg-sage-600 text-white"
-                : "border-emerald-300 bg-emerald-50 text-emerald-900"
-            }`}
-          >
-            <Accessibility className="h-3 w-3" /> Accessible ({counts.accessible})
-          </button>
-          <button
-            type="button"
-            onClick={() => setCategoryFilter(categoryFilter === "normal" ? "all" : "normal")}
-            className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 font-medium ${
-              categoryFilter === "normal"
-                ? "border-navy-700 bg-navy-700 text-white"
-                : "border-ivory-300 bg-ivory-100 text-navy-800"
-            }`}
-          >
-            <Armchair className="h-3 w-3" /> Normal ({counts.normal})
-          </button>
-        </div>
-      </div>
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setCategoryFilter("all")}
+                className={`rounded-full px-2.5 py-1 font-semibold transition ${
+                  categoryFilter === "all"
+                    ? "bg-navy-900 text-ivory-50 shadow-sm"
+                    : "bg-white text-navy-800 border border-[#DFD2BC] hover:bg-ivory-100"
+                }`}
+              >
+                All ({counts.totalTables})
+              </button>
+              <button
+                type="button"
+                onClick={() => setCategoryFilter(categoryFilter === "warm" ? "all" : "warm")}
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-semibold transition ${
+                  categoryFilter === "warm"
+                    ? "bg-amberbrand-600 text-white shadow-sm"
+                    : "border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
+                }`}
+              >
+                <Flame className="h-3 w-3" /> Warm ({counts.warm})
+              </button>
+              <button
+                type="button"
+                onClick={() => setCategoryFilter(categoryFilter === "draughty" ? "all" : "draughty")}
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-semibold transition ${
+                  categoryFilter === "draughty"
+                    ? "bg-sky-700 text-white shadow-sm"
+                    : "border border-sky-300 bg-sky-50 text-sky-900 hover:bg-sky-100"
+                }`}
+              >
+                <Snowflake className="h-3 w-3" /> Draughty ({counts.draughty})
+              </button>
+              <button
+                type="button"
+                onClick={() => setCategoryFilter(categoryFilter === "accessible" ? "all" : "accessible")}
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-semibold transition ${
+                  categoryFilter === "accessible"
+                    ? "bg-sage-600 text-white shadow-sm"
+                    : "border border-emerald-300 bg-emerald-50 text-emerald-900 hover:bg-emerald-100"
+                }`}
+              >
+                <Accessibility className="h-3 w-3" /> Accessible ({counts.accessible})
+              </button>
+              <button
+                type="button"
+                onClick={() => setCategoryFilter(categoryFilter === "normal" ? "all" : "normal")}
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-semibold transition ${
+                  categoryFilter === "normal"
+                    ? "bg-navy-700 text-white shadow-sm"
+                    : "border border-[#DFD2BC] bg-ivory-100 text-navy-800 hover:bg-ivory-200"
+                }`}
+              >
+                <Armchair className="h-3 w-3" /> Normal ({counts.normal})
+              </button>
+            </div>
+          </div>
 
-      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start xl:items-stretch">
-        <div className={mode === "overview" ? "xl:col-span-8 flex h-full flex-col overflow-hidden rounded-xl border border-ivory-300 bg-white shadow-card" : "xl:col-span-8 space-y-4"}>
-          {mode === "venue" ? (
-            <HallMap2D
-              tables={derivedTables}
-              features={problem.venue.features}
-              guests={problem.guests}
-              activePlan={activePlan}
-              selectedTableId={selectedTableId}
-              onSelectTable={setSelectedTableId}
-              categoryFilter={categoryFilter}
-              onChangeFilter={setCategoryFilter}
-              conflictTableIds={conflictTableIds}
-              showLegend={false}
-            />
-          ) : (
-            <Suspense
-              fallback={
-                <div className="aspect-video flex items-center justify-center rounded-xl border border-ivory-300 bg-ivory-100 text-navy-800 text-sm">
-                  Loading hall view...
-                </div>
-              }
-            >
-              <PlateHallView
-                variant="overview"
+          <div className={mode === "venue" ? "p-3 sm:p-4 studio-blueprint-bg" : "bg-[#FAF5EC]"}>
+            {mode === "venue" ? (
+              <HallMap2D
                 tables={derivedTables}
                 features={problem.venue.features}
+                guests={problem.guests}
                 activePlan={activePlan}
                 selectedTableId={selectedTableId}
                 onSelectTable={setSelectedTableId}
@@ -313,48 +516,76 @@ export const OverviewAndVenue: React.FC<OverviewAndVenueProps> = ({
                 conflictTableIds={conflictTableIds}
                 showLegend={false}
               />
-            </Suspense>
-          )}
+            ) : (
+              <Suspense
+                fallback={
+                  <div className="aspect-video flex items-center justify-center bg-ivory-100 text-navy-800 text-sm">
+                    Loading hall view...
+                  </div>
+                }
+              >
+                <PlateHallView
+                  variant="overview"
+                  tables={derivedTables}
+                  features={problem.venue.features}
+                  activePlan={activePlan}
+                  selectedTableId={selectedTableId}
+                  onSelectTable={setSelectedTableId}
+                  categoryFilter={categoryFilter}
+                  onChangeFilter={setCategoryFilter}
+                  conflictTableIds={conflictTableIds}
+                  showLegend={false}
+                />
+              </Suspense>
+            )}
+          </div>
 
           {mode === "overview" && (
-            <div className="flex flex-1 flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-white to-amber-50/70 px-5 py-4 sm:px-7">
-              <div>
-                <p className="text-sm font-semibold text-navy-900">Explore the floor plan</p>
-                <p className="mt-0.5 text-xs text-navy-700">Choose a numbered table to review guests, capacity, and rule status in the panel beside the map.</p>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#EFE5D5] bg-gradient-to-r from-[#FFFDF9] to-[#FBF3E4] px-5 py-3.5">
+              <div className="flex items-center gap-2 text-xs text-navy-700">
+                <Badge variant="neutral" className="font-semibold">Tip</Badge>
+                Select any numbered table to inspect guests, warmth score, and rule compliance in the right drawer.
               </div>
-              <span className="rounded-full border border-gold-300 bg-white px-3 py-1 text-xs font-semibold text-navy-900">{derivedTables.length} tables · {hallCapacity} places</span>
+              {onNavigate && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate("plan")}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-amberbrand-700 hover:text-amber-900"
+                >
+                  Open interactive planner <ArrowUpRight className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
           )}
 
           {mode === "venue" && doors.length > 0 && (
-            <Card>
-              <CardContent className="p-4 flex flex-wrap items-center justify-between gap-3">
-                <div className="text-sm font-medium text-navy-900">
-                  Doors &amp; Draught Sources
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {doors.map((d) => {
-                    const open = d.isOpen ?? true;
-                    return (
-                      <Button
-                        key={d.id}
-                        size="sm"
-                        variant={open ? "outline" : "sage"}
-                        disabled={busy}
-                        onClick={() => toggleDoorOpen(d.id)}
-                      >
-                        <Flame className="h-3.5 w-3.5" />
-                        {d.name}: {open ? "Open (Close)" : "Closed (Open)"}
-                      </Button>
-                    );
-                  })}
-                </div>
-              </CardContent>
-            </Card>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#EFE5D5] bg-[#FFFDF9] px-5 py-3.5">
+              <div className="text-xs font-semibold uppercase tracking-wider text-navy-800">
+                Doors &amp; Draught Sources
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {doors.map((d) => {
+                  const open = d.isOpen ?? true;
+                  return (
+                    <Button
+                      key={d.id}
+                      size="sm"
+                      variant={open ? "outline" : "sage"}
+                      disabled={busy}
+                      onClick={() => toggleDoorOpen(d.id)}
+                    >
+                      <Flame className="h-3.5 w-3.5" />
+                      {d.name}: {open ? "Open (Close)" : "Closed (Open)"}
+                    </Button>
+                  );
+                })}
+              </div>
+            </div>
           )}
         </div>
 
-        <div className="xl:col-span-4">
+        {/* Right Sticky Luxury Inspector */}
+        <div className="xl:col-span-4 xl:sticky xl:top-20">
           <TableDetailPanel
             table={selectedTable}
             problem={problem}
@@ -369,57 +600,6 @@ export const OverviewAndVenue: React.FC<OverviewAndVenueProps> = ({
           />
         </div>
       </div>
-
-      {/* Bottom Generate Plan Bar */}
-      <Card className="relative overflow-hidden border-gold-300/80 bg-gradient-to-r from-ivory-50 via-white to-amber-50/70">
-        <svg
-          aria-hidden="true"
-          viewBox="0 0 320 96"
-          className="pointer-events-none absolute right-28 bottom-0 h-24 w-64 opacity-25"
-        >
-          <path d="M0 96 Q70 72 150 84 T320 78 L320 96 Z" fill="#D4B475" />
-          <polygon points="75,85 95,28 115,85" fill="#94A3B8" opacity="0.6" />
-          <polygon points="120,86 135,44 150,86" fill="#94A3B8" opacity="0.5" />
-          <circle cx="48" cy="24" r="2" fill="#C77A1A" />
-          <circle cx="178" cy="18" r="1.5" fill="#C77A1A" />
-        </svg>
-        <CardContent className="relative z-10 p-5 flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-amberbrand-600" />
-              <h2 className="font-serif text-xl font-semibold text-navy-900">
-                {activePlan ? "Seating plan generated" : "Ready to create your seating plan"}
-              </h2>
-              {activePlan && (
-                <Badge
-                  variant={
-                    activePlan.status === "OPTIMAL" || activePlan.status === "FEASIBLE"
-                      ? "success"
-                      : "danger"
-                  }
-                >
-                  <CheckCircle2 className="h-3 w-3" />
-                  {activePlan.status} · {activePlan.wallTimeSeconds?.toFixed(2)} s
-                </Badge>
-              )}
-            </div>
-            <p className="text-sm text-navy-700/75">
-              {activePlan
-                ? `Warm requests unmet: ${activePlan.warmRequestsUnmet ?? 0}${
-                    activePlan.warmRequestsBestBound != null
-                      ? ` (solver best bound: ${activePlan.warmRequestsBestBound})`
-                      : ""
-                  } · Theoretical bound: ${activePlan.warmRequestLowerBound ?? 0}.`
-                : `Seat all ${totalGuests} guests across ${derivedTables.length} tables respecting accessibility, warmth, and family rules.`}
-            </p>
-          </div>
-
-          <Button size="lg" disabled={busy} onClick={onSolve}>
-            <Play className="h-4 w-4 fill-current" />
-            {busy ? "Solving..." : activePlan ? "Re-generate plan" : "Generate plan"}
-          </Button>
-        </CardContent>
-      </Card>
     </div>
   );
 };

@@ -10,9 +10,11 @@ import {
   Download,
   Sparkles,
   Check,
-  Cloud,
   Globe,
   LogOut,
+  AlertTriangle,
+  Database,
+  Cloud,
 } from "lucide-react";
 import { cn } from "../lib/utils";
 import { Lang } from "../i18n";
@@ -27,6 +29,10 @@ interface AppShellProps {
   tableCount: number;
   totalCapacity: number;
   hasActivePlan: boolean;
+  planStatus?: string | null;
+  planVersion?: number | null;
+  hardConflicts?: number;
+  activeDisruptionsCount?: number;
   hasPendingChange: boolean;
   hasSavedVersions: boolean;
   hasRules: boolean;
@@ -39,14 +45,14 @@ interface AppShellProps {
 }
 
 const NAV_ITEMS: Array<{ id: Screen; label: string; icon: React.ReactNode }> = [
-  { id: "overview", label: "Overview", icon: <LayoutDashboard className="h-4 w-4" /> },
-  { id: "venue", label: "2D Plan", icon: <MapIcon className="h-4 w-4" /> },
-  { id: "3d", label: "3D Preview", icon: <Box className="h-4 w-4" /> },
-  { id: "guests", label: "Guests", icon: <Users className="h-4 w-4" /> },
-  { id: "rules", label: "Rules", icon: <SlidersHorizontal className="h-4 w-4" /> },
-  { id: "plan", label: "Seating Plan", icon: <Armchair className="h-4 w-4" /> },
-  { id: "changes", label: "Changes", icon: <ArrowLeftRight className="h-4 w-4" /> },
-  { id: "export", label: "Exports", icon: <Download className="h-4 w-4" /> },
+  { id: "overview", label: "Overview", icon: <LayoutDashboard className="h-3.5 w-3.5" /> },
+  { id: "venue", label: "2D Plan", icon: <MapIcon className="h-3.5 w-3.5" /> },
+  { id: "3d", label: "3D Preview", icon: <Box className="h-3.5 w-3.5" /> },
+  { id: "guests", label: "Guests", icon: <Users className="h-3.5 w-3.5" /> },
+  { id: "rules", label: "Rules", icon: <SlidersHorizontal className="h-3.5 w-3.5" /> },
+  { id: "plan", label: "Seating Plan", icon: <Armchair className="h-3.5 w-3.5" /> },
+  { id: "changes", label: "Changes", icon: <ArrowLeftRight className="h-3.5 w-3.5" /> },
+  { id: "export", label: "Exports", icon: <Download className="h-3.5 w-3.5" /> },
 ];
 
 const STEPPER_ITEMS: Array<{ id: Screen; label: string }> = [
@@ -65,6 +71,10 @@ export const AppShell: React.FC<AppShellProps> = ({
   tableCount,
   totalCapacity,
   hasActivePlan,
+  planStatus,
+  planVersion,
+  hardConflicts = 0,
+  activeDisruptionsCount = 0,
   hasPendingChange,
   hasSavedVersions,
   hasRules,
@@ -81,39 +91,45 @@ export const AppShell: React.FC<AppShellProps> = ({
     if (id === "rules") return hasRules;
     if (id === "plan") return hasActivePlan;
     if (id === "changes") return hasSavedVersions && !hasPendingChange && hasActivePlan;
-    if (id === "export") return false;
     return false;
   };
 
+  const is3d = screen === "3d";
+
   return (
-    <div className={cn("min-h-screen flex flex-col lg:flex-row bg-ivory-100 text-navy-900", screen !== "3d" ? "workspace-shell" : "hall-screen")}>
-      {/* Deep Navy Sidebar */}
-      <aside className={cn("relative w-full lg:w-64 shrink-0 bg-gradient-to-b from-navy-900 via-navy-900 to-navy-800 text-ivory-50 flex flex-col justify-between overflow-hidden", screen !== "3d" ? "workspace-sidebar" : "hall-screen-sidebar")}>
-        <div className="relative z-10 p-5">
-          {/* Brand */}
-          <div className="workspace-brand flex items-center gap-2.5">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-amberbrand-600/20 border border-gold-400/40 text-gold-300">
+    <div
+      className={cn(
+        "min-h-screen flex flex-col text-navy-900",
+        is3d ? "bg-[#0D1628]" : "studio-canvas-bg"
+      )}
+    >
+      {/* Top Floating Midnight Command Bar */}
+      <header className="sticky top-0 z-40 w-full border-b border-gold-400/20 bg-[#0D172B]/95 backdrop-blur-md text-ivory-50 shadow-[0_10px_30px_-14px_rgba(9,16,32,0.55)]">
+        <div className="mx-auto flex max-w-[1520px] items-center justify-between gap-3 px-4 py-2.5 sm:px-6 lg:px-8">
+          {/* Brand Identity */}
+          <button
+            type="button"
+            onClick={() => onNavigate("overview")}
+            className="flex shrink-0 items-center gap-2.5 text-left group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-400 rounded-xl pr-1"
+          >
+            <span className="relative flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-[#D99B3D] to-[#9E6014] text-[#0D172B] shadow-[0_0_20px_rgba(217,155,61,0.32)] ring-1 ring-gold-300/60 transition-transform group-hover:scale-105">
               <Sparkles className="h-4 w-4" />
             </span>
-            <div>
-              <div className="font-serif text-lg font-semibold leading-tight tracking-tight text-ivory-50">
-                Shaadi Seating
+            <div className="leading-none">
+              <div className="font-serif text-[17px] font-semibold tracking-tight text-ivory-50">
+                Shaadi <span className="font-normal italic text-gold-300">Studio</span>
               </div>
-              <div className="text-[10px] tracking-[0.18em] uppercase text-gold-300/80">
-                Wedding Planning
+              <div className="mt-1 hidden sm:block text-[10px] font-medium uppercase tracking-[0.18em] text-ivory-200/65">
+                {tableCount} Tables · {guestCount} Guests
               </div>
             </div>
-          </div>
+          </button>
 
-          {/* Gold ornament divider */}
-          <div className="my-4 flex items-center gap-2">
-            <span className="h-px flex-1 bg-gold-400/25" />
-            <span className="text-[10px] text-gold-300/80">❖</span>
-            <span className="h-px flex-1 bg-gold-400/25" />
-          </div>
-
-          {/* Navigation */}
-          <nav aria-label="Primary application screens" className="workspace-nav grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-1 gap-1">
+          {/* Center Horizontal Pill Navigation Dock (desktop) */}
+          <nav
+            aria-label="Primary application screens"
+            className="hidden xl:flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.06] p-1 backdrop-blur-sm"
+          >
             {NAV_ITEMS.map((item) => {
               const active = screen === item.id;
               return (
@@ -122,18 +138,18 @@ export const AppShell: React.FC<AppShellProps> = ({
                   type="button"
                   onClick={() => onNavigate(item.id)}
                   className={cn(
-                    "flex items-center justify-between rounded-lg px-3 py-2.5 text-sm font-medium transition-all",
+                    "relative inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium whitespace-nowrap transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gold-400",
                     active
-                      ? "bg-amberbrand-600 text-white shadow-sm"
-                      : "text-ivory-200/80 hover:bg-white/10 hover:text-ivory-50"
+                      ? "bg-[#FAF5EC] text-[#0F1B33] font-semibold shadow-[0_2px_10px_rgba(0,0,0,0.22)]"
+                      : "text-ivory-100/80 hover:bg-white/10 hover:text-white"
                   )}
                 >
-                  <span className="flex items-center gap-2.5">
+                  <span className={cn(active ? "text-amberbrand-700" : "text-gold-300/80")}>
                     {item.icon}
-                    <span>{item.label}</span>
                   </span>
+                  <span>{item.label}</span>
                   {item.id === "changes" && hasPendingChange && (
-                    <span className="rounded-full bg-gold-300 px-1.5 py-0.5 text-[10px] font-bold text-navy-950">
+                    <span className="ml-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amberbrand-600 px-1 text-[10px] font-bold text-white shadow-sm">
                       1
                     </span>
                   )}
@@ -141,125 +157,173 @@ export const AppShell: React.FC<AppShellProps> = ({
               );
             })}
           </nav>
-        </div>
 
-        {/* Bottom winter lantern & snow decorative SVG */}
-        <div className="relative z-10 hidden lg:block px-5 pb-5 pt-6">
-          <div className="rounded-xl border border-white/10 bg-white/5 px-3.5 py-2.5 text-xs text-ivory-200/85">
-            <div className="font-medium text-ivory-50">Demo Workspace</div>
-            <div className="text-[11px] text-ivory-200/70">
-              {guestCount} guests · {tableCount} tables
-            </div>
+          {/* Right Live Telemetry & Utilities */}
+          <div className="flex shrink-0 items-center gap-2">
+            {/* Live Plan Status Chip */}
+            {activeDisruptionsCount > 0 ? (
+              <span className="hidden md:inline-flex items-center gap-1.5 rounded-full border border-red-400/50 bg-red-500/20 px-2.5 py-1 text-[11px] font-semibold text-red-100">
+                <AlertTriangle className="h-3 w-3 text-red-300 animate-pulse" />
+                {activeDisruptionsCount} disrupted
+              </span>
+            ) : hasActivePlan ? (
+              <span
+                className={cn(
+                  "hidden md:inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold tabular-nums",
+                  hardConflicts > 0
+                    ? "border-red-400/50 bg-red-500/20 text-red-100"
+                    : "border-emerald-400/40 bg-emerald-500/15 text-emerald-100"
+                )}
+              >
+                <span
+                  className={cn(
+                    "h-1.5 w-1.5 rounded-full",
+                    hardConflicts > 0 ? "bg-red-400 animate-pulse" : "bg-emerald-400"
+                  )}
+                />
+                {planStatus || "READY"}
+                {planVersion ? ` · v${planVersion}` : ""}
+              </span>
+            ) : (
+              <span className="hidden md:inline-flex items-center gap-1.5 rounded-full border border-gold-300/30 bg-white/5 px-2.5 py-1 text-[11px] font-medium text-gold-300/95">
+                <span className="h-1.5 w-1.5 rounded-full bg-gold-400" />
+                Draft
+              </span>
+            )}
+
+            <span className="hidden sm:inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-1 text-[11px] font-medium text-ivory-200/85">
+              {isAmplify ? (
+                <Cloud className="h-3 w-3 text-gold-300" />
+              ) : (
+                <Database className="h-3 w-3 text-gold-300" />
+              )}
+              {isAmplify ? "Amplify" : "SQLite"}
+            </span>
+
+            <button
+              type="button"
+              aria-label="Toggle language between English and Hindi"
+              onClick={onToggleLang}
+              className="inline-flex h-8 items-center gap-1 rounded-full border border-white/15 bg-white/[0.06] px-2.5 text-[11px] font-semibold text-ivory-100 transition hover:bg-white/15"
+            >
+              <Globe className="h-3 w-3 text-gold-300" />
+              {lang === "en" ? "EN" : "HI"}
+            </button>
+
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="inline-flex h-8 items-center gap-1 rounded-full border border-white/15 bg-white/[0.06] px-2.5 text-[11px] font-medium text-ivory-100 transition hover:bg-white/15"
+            >
+              <LogOut className="h-3 w-3" />
+              <span className="hidden sm:inline">{userEmail ? "Sign out" : "Login"}</span>
+            </button>
           </div>
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 220 90"
-            className="mt-3 w-full h-20 opacity-20 pointer-events-none select-none"
-          >
-            {/* Snowflakes */}
-            <circle cx="24" cy="18" r="1.5" fill="#FBF6EE" />
-            <circle cx="62" cy="10" r="1.2" fill="#FBF6EE" />
-            <circle cx="152" cy="14" r="1.5" fill="#FBF6EE" />
-            <circle cx="195" cy="24" r="1.2" fill="#FBF6EE" />
-            <circle cx="95" cy="28" r="1" fill="#FBF6EE" />
-            {/* Hanging wedding lantern */}
-            <line x1="176" y1="0" x2="176" y2="18" stroke="#D4B475" strokeWidth="1.2" />
-            <polygon points="168,18 184,18 188,26 164,26" fill="#D4B475" />
-            <rect x="166" y="26" width="20" height="26" rx="3" fill="none" stroke="#D4B475" strokeWidth="1.5" />
-            <ellipse cx="176" cy="39" rx="5" ry="7" fill="#D98A2B" opacity="0.8" />
-            <polygon points="165,52 187,52 180,58 172,58" fill="#D4B475" />
-            {/* Snowy hills */}
-            <path d="M0 82 Q55 62 115 76 T220 72 L220 90 L0 90 Z" fill="#FBF6EE" opacity="0.5" />
-          </svg>
         </div>
-      </aside>
 
-      {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0">
-        {/* Top Bar + Stepper */}
-        <header className={cn("border-b border-ivory-300/90 bg-ivory-50/95 backdrop-blur-xs px-5 py-3.5 lg:px-8", screen !== "3d" ? "workspace-header" : "hall-screen-header")}>
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <h1 className="font-serif text-2xl sm:text-3xl font-semibold text-navy-900 leading-tight">
+        {/* Scrollable tablet/mobile nav bar below xl */}
+        <div className="xl:hidden border-t border-white/10 bg-[#0A1324]/90 px-4 py-2 overflow-x-auto">
+          <div className="flex items-center gap-1 min-w-max">
+            {NAV_ITEMS.map((item) => {
+              const active = screen === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onNavigate(item.id)}
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-all",
+                    active
+                      ? "bg-[#FAF5EC] text-[#0F1B33] font-semibold"
+                      : "text-ivory-200/80 hover:bg-white/10 hover:text-white"
+                  )}
+                >
+                  {item.icon}
+                  <span>{item.label}</span>
+                  {item.id === "changes" && hasPendingChange && (
+                    <span className="rounded-full bg-amberbrand-600 px-1.5 text-[10px] font-bold text-white">
+                      1
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </header>
+
+      {/* Slim Editorial Sub-Header Ribbon (hidden on full-bleed 3D) */}
+      {!is3d && (
+        <div className="border-b border-[#E7DCC9]/90 bg-[#FFFDF9]/80 backdrop-blur-xs">
+          <div className="mx-auto flex max-w-[1520px] flex-wrap items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:px-8">
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+              <h1 className="font-serif text-xl sm:text-2xl font-semibold tracking-tight text-navy-900">
                 Winter Wedding Seating
               </h1>
-              <div className="mt-0.5 text-xs text-navy-700/75">
+              <span className="text-xs text-navy-700/65 tabular-nums">
                 {guestCount} guests · {tableCount} tables · {totalCapacity} seats ·{" "}
-                <span className="font-medium text-amberbrand-700">Demo data ({eventName})</span>
-              </div>
+                <span className="font-medium text-amberbrand-700">{eventName}</span>
+              </span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3">
-              {/* 5-step Top Progress Stepper */}
-              <nav aria-label="Planning progress" className="hidden md:flex items-center gap-2 text-xs">
-                {STEPPER_ITEMS.map((step, idx) => {
-                  const active = screen === step.id || (screen === "overview" && step.id === "venue");
-                  const done = isStepDone(step.id);
-                  return (
-                    <React.Fragment key={step.id}>
-                      <button
-                        type="button"
-                        onClick={() => onNavigate(step.id)}
-                        className="group flex flex-col items-center gap-1 px-1.5"
-                      >
-                        <span
-                          className={cn(
-                            "flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-bold transition-colors",
-                            active
-                              ? "bg-amberbrand-600 text-white shadow-sm"
-                              : done
-                              ? "bg-sage-600 text-white"
-                              : "border border-ivory-300 bg-white text-navy-700/75 group-hover:bg-ivory-200"
-                          )}
-                        >
-                          {done && !active ? <Check className="h-3.5 w-3.5" /> : idx + 1}
-                        </span>
-                        <span
-                          className={cn(
-                            "text-[11px] font-medium",
-                            active ? "text-navy-900 font-semibold" : "text-navy-700/70"
-                          )}
-                        >
-                          {step.label}
-                        </span>
-                      </button>
-                      {idx < STEPPER_ITEMS.length - 1 && (
-                        <span className="mb-4 h-px w-5 bg-ivory-300" />
+            {/* Minimal Inline Workflow Progress Ribbon */}
+            <nav aria-label="Planning progress" className="hidden md:flex items-center gap-1">
+              {STEPPER_ITEMS.map((step, idx) => {
+                const active = screen === step.id || (screen === "overview" && step.id === "venue");
+                const done = isStepDone(step.id);
+                return (
+                  <React.Fragment key={step.id}>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate(step.id)}
+                      className={cn(
+                        "group inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors",
+                        active
+                          ? "bg-navy-900 text-ivory-50"
+                          : done
+                          ? "text-sage-700 hover:bg-sage-50"
+                          : "text-navy-700/60 hover:bg-ivory-200/60 hover:text-navy-900"
                       )}
-                    </React.Fragment>
-                  );
-                })}
-              </nav>
-
-              <div className="flex items-center gap-1.5">
-                <span className="inline-flex items-center gap-1 rounded-full border border-ivory-300 bg-white px-2.5 py-1 text-[11px] font-medium text-navy-800">
-                  <Cloud className="h-3 w-3 text-amberbrand-600" />
-                  {isAmplify ? "Amplify" : "Local"}
-                </span>
-                <button
-                  type="button"
-                  aria-label="Toggle language between English and Hindi"
-                  onClick={onToggleLang}
-                  className="inline-flex items-center gap-1 rounded-lg border border-ivory-300 bg-white px-2 py-1 text-[11px] font-medium text-navy-800 hover:bg-ivory-100"
-                >
-                  <Globe className="h-3 w-3" />
-                  {lang === "en" ? "EN" : "HI"}
-                </button>
-                <button
-                  type="button"
-                  onClick={onSignOut}
-                  className="inline-flex items-center gap-1 rounded-lg border border-ivory-300 bg-white px-2 py-1 text-[11px] font-medium text-navy-800 hover:bg-ivory-100"
-                >
-                  <LogOut className="h-3 w-3" />
-                  {userEmail ? "Sign out" : "Login"}
-                </button>
-              </div>
-            </div>
+                    >
+                      <span
+                        className={cn(
+                          "flex h-4 w-4 items-center justify-center rounded-full text-[9px] font-bold transition-colors",
+                          active
+                            ? "bg-gold-400 text-navy-950"
+                            : done
+                            ? "bg-sage-600 text-white"
+                            : "border border-[#D8CBB4] bg-white text-navy-700"
+                        )}
+                      >
+                        {done && !active ? <Check className="h-2.5 w-2.5" /> : idx + 1}
+                      </span>
+                      <span>{step.label}</span>
+                    </button>
+                    {idx < STEPPER_ITEMS.length - 1 && (
+                      <span
+                        className={cn(
+                          "h-px w-4",
+                          done ? "bg-sage-500/60" : "bg-[#DFD2BC]"
+                        )}
+                      />
+                    )}
+                  </React.Fragment>
+                );
+              })}
+            </nav>
           </div>
-        </header>
+        </div>
+      )}
 
-        <main className={cn("flex-1 w-full", screen === "3d" ? "p-0" : "workspace-main p-5 lg:p-8 max-w-[1560px] mx-auto")}>{children}</main>
-      </div>
+      {/* Main Open Studio Workspace */}
+      <main
+        className={cn(
+          "flex-1 w-full",
+          is3d ? "p-0" : "mx-auto max-w-[1520px] px-4 py-6 sm:px-6 lg:px-8 lg:py-7"
+        )}
+      >
+        {children}
+      </main>
     </div>
   );
 };

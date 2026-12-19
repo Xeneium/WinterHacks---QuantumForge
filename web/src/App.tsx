@@ -158,6 +158,10 @@ export function App() {
       tableCount={tableCount}
       totalCapacity={totalCapacity}
       hasActivePlan={Boolean(appState.activePlan)}
+      planStatus={appState.activePlan?.status ?? null}
+      planVersion={appState.activePlan?.versionNumber ?? null}
+      hardConflicts={hardConflicts}
+      activeDisruptionsCount={(appState.activeDisruptions || []).length}
       hasPendingChange={Boolean(appState.pendingRepair)}
       hasSavedVersions={appState.versions.length > 0}
       hasRules={hasRules}
@@ -193,6 +197,7 @@ export function App() {
           onSolve={solvePlan}
           onSaveVenue={(v) => runAction(() => apiClient.updateVenue(v))}
           onApplyRelaxation={(kind, params) => runAction(() => apiClient.applyRelaxation(kind, params))}
+          onNavigate={navigateScreen}
         />
       )}
 
@@ -242,10 +247,15 @@ export function App() {
           problem={appState.problem}
           derivedTables={appState.derivedTables}
           activePlan={appState.activePlan}
+          pendingRepair={appState.pendingRepair}
+          activeDisruptions={appState.activeDisruptions || []}
           busy={busy}
           onSolve={solvePlan}
           onValidateEdit={(gid, tid) => apiClient.validateEdit(gid, tid)}
           onCommitEdit={(gid, tid) => runAction(() => apiClient.commitEdit(gid, tid))}
+          onDisruption={(kind, targetId) => runAction(() => apiClient.triggerDisruption(kind, targetId))}
+          onRebalanceDisruption={() => runAction(() => apiClient.rebalanceDisruption())}
+          onDecideRepair={(approved) => runAction(() => apiClient.decideRsvp(approved))}
         />
       )}
 
@@ -267,6 +277,10 @@ export function App() {
             })
           }
           onApplyRelaxation={(kind, params) => runAction(() => apiClient.applyRelaxation(kind, params))}
+          onParseWhatsapp={(message) => apiClient.parseWhatsappRsvp(message)}
+          onLoadFamilyCard={(partyId, cardLang, usePending) =>
+            apiClient.getFamilyShareCard(partyId, cardLang, usePending)
+          }
         />
       )}
 

@@ -9,6 +9,12 @@ import {
 } from "../lib/hallData";
 import { cn } from "../lib/utils";
 
+export interface MoveArrow {
+  fromTableId: string;
+  toTableId: string;
+  count: number;
+}
+
 interface HallMap2DProps {
   tables: TableDerived[];
   features: VenueFeature[];
@@ -21,6 +27,8 @@ interface HallMap2DProps {
   highlightTableIds?: Set<string>;
   highlightCounts?: Map<string, number>;
   conflictTableIds?: Set<string>;
+  disruptedTableIds?: Set<string>;
+  moveArrows?: MoveArrow[];
   compact?: boolean;
   showLegend?: boolean;
 }
@@ -70,6 +78,8 @@ export const HallMap2D: React.FC<HallMap2DProps> = ({
   highlightTableIds,
   highlightCounts,
   conflictTableIds,
+  disruptedTableIds,
+  moveArrows = [],
   compact = false,
   showLegend = true,
 }) => {
@@ -366,6 +376,20 @@ export const HallMap2D: React.FC<HallMap2DProps> = ({
                   );
                 })}
 
+                {/* Disrupted live-physics pulse ring */}
+                {disruptedTableIds?.has(t.id) && (
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r="28"
+                    fill="none"
+                    stroke={hasConflict ? "#DC2626" : "#D97706"}
+                    strokeWidth="2.5"
+                    strokeDasharray="5 3"
+                    className="shaadi-disrupted-ring"
+                  />
+                )}
+
                 {/* Selection / Highlight ring */}
                 {(isSelected || isHighlighted || hasConflict) && (
                   <circle
@@ -435,6 +459,77 @@ export const HallMap2D: React.FC<HallMap2DProps> = ({
               </g>
             );
           })}
+
+          {/* Animated SVG Move Arrows for Pending / Active Repair Diffs */}
+          {moveArrows.length > 0 && (() => {
+            const tableById = new Map(tables.map((t) => [t.id, t]));
+            return (
+              <g aria-label="Guest relocation move arrows" pointerEvents="none">
+                <defs>
+                  <marker
+                    id="shaadiMoveArrowHead"
+                    viewBox="0 0 10 10"
+                    refX="8"
+                    refY="5"
+                    markerWidth="6"
+                    markerHeight="6"
+                    orient="auto-start-reverse"
+                  >
+                    <path d="M 0 1 L 10 5 L 0 9 z" fill="#B45309" />
+                  </marker>
+                </defs>
+                {moveArrows.map((arr, idx) => {
+                  const src = tableById.get(arr.fromTableId);
+                  const dst = tableById.get(arr.toTableId);
+                  if (!src || !dst) return null;
+                  const x1 = mapX(src.x);
+                  const y1 = mapY(src.y);
+                  const x2 = mapX(dst.x);
+                  const y2 = mapY(dst.y);
+                  const dx = x2 - x1;
+                  const dy = y2 - y1;
+                  const dist = Math.hypot(dx, dy) || 1;
+                  const curve = Math.min(48, Math.max(18, dist * 0.22));
+                  const mx = (x1 + x2) / 2 - (dy / dist) * curve;
+                  const my = (y1 + y2) / 2 + (dx / dist) * curve;
+                  const lx = 0.25 * x1 + 0.5 * mx + 0.25 * x2;
+                  const ly = 0.25 * y1 + 0.5 * my + 0.25 * y2;
+                  return (
+                    <g key={`${arr.fromTableId}-${arr.toTableId}-${idx}`}>
+                      <path
+                        d={`M ${x1} ${y1} Q ${mx} ${my} ${x2} ${y2}`}
+                        fill="none"
+                        stroke="#FFFBEB"
+                        strokeWidth="4"
+                        opacity="0.55"
+                      />
+                      <path
+                        d={`M ${x1} ${y1} Q ${mx} ${my} ${x2} ${y2}`}
+                        fill="none"
+                        stroke="#B45309"
+                        strokeWidth="2.4"
+                        strokeDasharray="7 5"
+                        opacity="0.88"
+                        markerEnd="url(#shaadiMoveArrowHead)"
+                        className="shaadi-move-arrow"
+                      />
+                      <circle cx={lx} cy={ly} r="9.5" fill="#B45309" stroke="#FFFDF9" strokeWidth="1.5" />
+                      <text
+                        x={lx}
+                        y={ly + 3.2}
+                        textAnchor="middle"
+                        fontSize="9.5"
+                        fontWeight="700"
+                        fill="#FFFFFF"
+                      >
+                        {arr.count}
+                      </text>
+                    </g>
+                  );
+                })}
+              </g>
+            );
+          })()}
         </svg>
       </div>
     </div>

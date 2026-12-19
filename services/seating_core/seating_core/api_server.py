@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 import os
 from pathlib import Path
 import sys
@@ -10,7 +11,7 @@ import uuid
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import PlainTextResponse, Response
+from fastapi.responses import FileResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from reportlab.lib.pagesizes import landscape, letter
@@ -39,8 +40,10 @@ from seating_core.generated_models import (
 )
 from seating_core.geometry import compute_table_hop_distances, derive_tables
 from seating_core.lambda_handlers import apply_relaxations_handler
-from seating_core.repair import apply_rsvp_change, repair, repair_table_closure
+from seating_core.local_store import LocalStateStore
+from seating_core.repair import apply_rsvp_change, repair, repair_table_closure, repair_violations
 from seating_core.validator import compute_score_breakdown, validate_plan
+from seating_core.whatsapp_parser import parse_whatsapp_rsvp
 
 
 app = FastAPI(title="Shaadi Seating Solver v2 API", version="2.0.0")
@@ -53,8 +56,13 @@ app.add_middleware(
 )
 
 
+def _default_db_path() -> Path:
+    return Path(os.environ.get("SHAADI_STATE_DB", str(ROOT / ".local_state" / "shaadi_state.db")))
+
+
 class StateHolder:
-    def __init__(self) -> None:
+    def __init__(self, db_path: Optional[Path] = None) -> None:
+        self.store = LocalStateStore(db_path or _default_db_path())
         self.problem: SeatingProblem = build_winter_hall_problem()
         self.derived_tables = derive_tables(self.problem)
         self.versions: List[SeatingPlan] = []
@@ -65,6 +73,43 @@ class StateHolder:
         self.run_status: str = "IDLE"
         self.profile_scores: Dict[str, Any] = {}
         self.pending_diagnosis: Optional[Dict[str, Any]] = None
+        self.active_disruptions: List[Dict[str, Any]] = []
+        self.baseline_table_overrides: Dict[str, Dict[str, Any]] = {}
+        if not self.load():
+            self.save()
+
+    def load(self) -> bool:
+        snap = self.store.load_snapshot()
+        if not snap:
+            return False
+        self.problem = snap["problem"]
+        self.derived_tables = derive_tables(self.problem)
+        self.active_plan = snap["active_plan"]
+        self.versions = snap["versions"]
+        self.pending_repair = snap["pending_repair"]
+        self.pending_changes = snap["pending_changes"]
+        self.pending_diagnosis = snap["pending_diagnosis"]
+        self.run_stage = snap["run_stage"]
+        self.run_status = snap["run_status"]
+        self.profile_scores = snap["profile_scores"]
+        self.active_disruptions = snap.get("active_disruptions", [])
+        self.baseline_table_overrides = snap.get("baseline_table_overrides", {})
+        return True
+
+    def save(self) -> None:
+        self.store.save_snapshot(
+            problem=self.problem,
+            active_plan=self.active_plan,
+            versions=self.versions,
+            pending_repair=self.pending_repair,
+            pending_changes=self.pending_changes,
+            pending_diagnosis=self.pending_diagnosis,
+            run_stage=self.run_stage,
+            run_status=self.run_status,
+            profile_scores=self.profile_scores,
+            active_disruptions=self.active_disruptions,
+            baseline_table_overrides=self.baseline_table_overrides,
+        )
 
     def reset_seed(self, preset: str = "winter56") -> None:
         self.problem = build_seed_problem() if preset == "legacy46" else build_winter_hall_problem()
@@ -77,6 +122,9 @@ class StateHolder:
         self.run_status = "IDLE"
         self.profile_scores = {}
         self.pending_diagnosis = None
+        self.active_disruptions = []
+        self.baseline_table_overrides = {}
+        self.save()
 
 
 STATE = StateHolder()
@@ -90,6 +138,7 @@ def _serialize_state() -> Dict[str, Any]:
         "versions": [v.model_dump() for v in reversed(STATE.versions)],
         "pendingRepair": STATE.pending_repair.model_dump() if STATE.pending_repair else None,
         "pendingDiagnosis": STATE.pending_diagnosis,
+        "activeDisruptions": STATE.active_disruptions,
         "runState": {
             "stage": STATE.run_stage,
             "status": STATE.run_status,
@@ -134,9 +183,25 @@ class RelaxReq(BaseModel):
     params: Dict[str, Any] = {}
 
 
+class DisruptionReq(BaseModel):
+    kind: str  # "HEATER_OUT" | "BARAAT_DOOR_OPEN" | "RESTORE"
+    targetId: Optional[str] = None
+    autoRebalance: bool = False
+
+
+class WhatsAppParseReq(BaseModel):
+    message: str
+
+
 @app.get("/api/health")
 def health() -> Dict[str, Any]:
-    return {"status": "ok", "guests": len(STATE.problem.guests), "tables": len(STATE.problem.venue.tables)}
+    return {
+        "status": "ok",
+        "guests": len(STATE.problem.guests),
+        "tables": len(STATE.problem.venue.tables),
+        "persistence": "sqlite",
+        "versionsSaved": len(STATE.versions),
+    }
 
 
 @app.get("/api/state")
@@ -169,6 +234,12 @@ def create_or_update_event(req: CreateEventReq) -> Dict[str, Any]:
         STATE.active_plan = None
         STATE.versions = []
         STATE.pending_repair = None
+        STATE.pending_changes = []
+        STATE.pending_diagnosis = None
+        STATE.run_stage = "IDLE"
+        STATE.run_status = "IDLE"
+        STATE.profile_scores = {}
+    STATE.save()
     return _serialize_state()
 
 
@@ -179,6 +250,7 @@ def update_venue(venue: Venue) -> Dict[str, Any]:
     if STATE.active_plan:
         violations = validate_plan(STATE.problem, STATE.active_plan, STATE.derived_tables)
         STATE.active_plan = STATE.active_plan.model_copy(update={"violations": violations})
+    STATE.save()
     return _serialize_state()
 
 
@@ -237,6 +309,7 @@ async def import_guests_csv(file: UploadFile = File(...)) -> Dict[str, Any]:
     STATE.problem = normalize_problem_guests(
         STATE.problem.model_copy(update={"parties": list(parties_by_id.values()), "guests": new_guests})
     )
+    STATE.save()
     return _serialize_state()
 
 
@@ -248,6 +321,7 @@ def add_keep_apart(rule: KeepApartRule) -> Dict[str, Any]:
         update={"keepApart": list(STATE.problem.rules.keepApart or []) + [rule]}
     )
     STATE.problem = STATE.problem.model_copy(update={"rules": rules})
+    STATE.save()
     return _serialize_state()
 
 
@@ -257,6 +331,7 @@ def delete_keep_apart(rule_id: str) -> Dict[str, Any]:
         update={"keepApart": [r for r in (STATE.problem.rules.keepApart or []) if r.id != rule_id]}
     )
     STATE.problem = STATE.problem.model_copy(update={"rules": rules})
+    STATE.save()
     return _serialize_state()
 
 
@@ -316,6 +391,7 @@ def update_pin(req: PinReq) -> Dict[str, Any]:
         pins.append(PinRule(id=f"pin_{req.guestId}", guestId=req.guestId, tableId=req.tableId, reason="Host pin"))
     rules = STATE.problem.rules.model_copy(update={"pins": pins})
     STATE.problem = STATE.problem.model_copy(update={"guests": updated_guests, "rules": rules})
+    STATE.save()
     return _serialize_state()
 
 
@@ -350,6 +426,11 @@ def run_solve(req: SolveReq) -> Dict[str, Any]:
             }
         }
         if repaired.status in ("OPTIMAL", "FEASIBLE") and not hard_v:
+            indep_hard = [
+                v for v in validate_plan(prob, repaired, STATE.derived_tables) if v.severity == "HARD"
+            ]
+            if indep_hard:
+                raise HTTPException(status_code=400, detail="Validator rejected repaired plan.")
             STATE.problem = prob
             STATE.active_plan = repaired
             STATE.versions.append(repaired)
@@ -359,6 +440,7 @@ def run_solve(req: SolveReq) -> Dict[str, Any]:
             STATE.pending_diagnosis = repaired.diagnosis
             STATE.run_status = "UNKNOWN" if repaired.status == "UNKNOWN" else "WAITING_RELAXATION"
             STATE.run_stage = "TIME_LIMIT" if repaired.status == "UNKNOWN" else "INFEASIBLE_DIAGNOSIS"
+        STATE.save()
         return _serialize_state()
 
     profiles = ["comfort_first", "family_cohesion_first", "balanced"] if req.runAllProfiles else [profile]
@@ -393,6 +475,7 @@ def run_solve(req: SolveReq) -> Dict[str, Any]:
     if not candidates:
         STATE.run_status = "UNKNOWN" if any(s["status"] == "UNKNOWN" for s in scores.values()) else "WAITING_RELAXATION"
         STATE.run_stage = "TIME_LIMIT" if STATE.run_status == "UNKNOWN" else "INFEASIBLE_DIAGNOSIS"
+        STATE.save()
         return _serialize_state()
 
     best = max(
@@ -409,6 +492,7 @@ def run_solve(req: SolveReq) -> Dict[str, Any]:
     STATE.versions.append(best)
     STATE.run_stage = "COMPLETED"
     STATE.run_status = "SUCCEEDED"
+    STATE.save()
     return _serialize_state()
 
 
@@ -434,6 +518,7 @@ def apply_relaxation_and_solve(req: RelaxReq) -> Dict[str, Any]:
     relaxed_raw = (tmp_dir / bucket / out["problemKey"]).read_text(encoding="utf-8")
     STATE.problem = SeatingProblem.model_validate_json(relaxed_raw)
     STATE.derived_tables = derive_tables(STATE.problem)
+    STATE.save()
     return run_solve(SolveReq())
 
 
@@ -495,6 +580,7 @@ def commit_manual_edit(req: ValidateEditReq) -> Dict[str, Any]:
     )
     STATE.active_plan = new_plan
     STATE.versions.append(new_plan)
+    STATE.save()
     return _serialize_state()
 
 
@@ -510,12 +596,14 @@ def submit_rsvp(change: RsvpChange) -> Dict[str, Any]:
         STATE.pending_diagnosis = repaired.diagnosis
         STATE.run_status = "UNKNOWN" if repaired.status == "UNKNOWN" else "WAITING_RELAXATION"
         STATE.run_stage = "TIME_LIMIT" if repaired.status == "UNKNOWN" else "INFEASIBLE_DIAGNOSIS"
+        STATE.save()
         return _serialize_state()
 
     STATE.pending_changes = [change]
     STATE.pending_repair = repaired
     STATE.run_status = "WAITING_APPROVAL"
     STATE.run_stage = "AWAITING_HOST_APPROVAL"
+    STATE.save()
     return _serialize_state()
 
 
@@ -530,7 +618,15 @@ def decide_rsvp(req: DecideRepairReq) -> Dict[str, Any]:
         updated_prob = STATE.problem
         for ch in STATE.pending_changes:
             updated_prob = apply_rsvp_change(updated_prob, ch)
+        indep_hard = [
+            v
+            for v in validate_plan(updated_prob, STATE.pending_repair, derive_tables(updated_prob))
+            if v.severity == "HARD"
+        ]
+        if indep_hard:
+            raise HTTPException(status_code=400, detail="Validator rejected pending repair plan.")
         STATE.problem = updated_prob
+        STATE.derived_tables = derive_tables(updated_prob)
         STATE.active_plan = STATE.pending_repair
         STATE.versions.append(STATE.pending_repair)
         STATE.run_status = "SUCCEEDED"
@@ -540,7 +636,250 @@ def decide_rsvp(req: DecideRepairReq) -> Dict[str, Any]:
         STATE.run_stage = "REJECTED_BY_HOST"
     STATE.pending_repair = None
     STATE.pending_changes = []
+    STATE.save()
     return _serialize_state()
+
+
+def _recompute_disrupted_venue() -> List[str]:
+    base_map = STATE.baseline_table_overrides
+    features = {f.id: f for f in STATE.problem.venue.features}
+    impacted: set[str] = set()
+    updated_tables = []
+
+    for t in STATE.problem.venue.tables:
+        base = base_map.get(t.id, {})
+        base_w = base.get("warmthOverride", t.warmthOverride)
+        base_d = base.get("draughtRiskOverride", t.draughtRiskOverride)
+        cur_w = base_w if base_w is not None else 6.2
+        cur_d = bool(base_d) if base_d is not None else False
+        was_changed = False
+
+        for d in STATE.active_disruptions:
+            kind = d.get("kind")
+            feat = features.get(str(d.get("targetId") or ""))
+            if kind == "HEATER_OUT" and feat is not None:
+                dist = math.hypot(t.x - feat.x, t.y - feat.y)
+                if dist <= 3.6:
+                    cur_w = max(2.0, round(cur_w - 3.8, 1))
+                    was_changed = True
+                elif dist <= 5.2:
+                    cur_w = max(2.0, round(cur_w - 3.1, 1))
+                    was_changed = True
+                elif dist <= 7.0:
+                    cur_w = max(2.0, round(cur_w - 1.8, 1))
+                    was_changed = True
+            elif kind == "BARAAT_DOOR_OPEN" and feat is not None:
+                dist = math.hypot(t.x - feat.x, t.y - feat.y)
+                if dist <= 7.8:
+                    cur_d = True
+                    cur_w = min(cur_w, 3.6)
+                    was_changed = True
+
+        if was_changed:
+            impacted.add(t.id)
+            updated_tables.append(t.model_copy(update={"warmthOverride": cur_w, "draughtRiskOverride": cur_d}))
+        else:
+            updated_tables.append(t.model_copy(update={"warmthOverride": base_w, "draughtRiskOverride": base_d}))
+
+    new_venue = STATE.problem.venue.model_copy(update={"tables": updated_tables})
+    STATE.problem = STATE.problem.model_copy(update={"venue": new_venue})
+    STATE.derived_tables = derive_tables(STATE.problem)
+    if STATE.active_plan:
+        violations = validate_plan(STATE.problem, STATE.active_plan, STATE.derived_tables)
+        STATE.active_plan = STATE.active_plan.model_copy(update={"violations": violations})
+    return sorted(impacted)
+
+
+@app.post("/api/disruption")
+def trigger_disruption(req: DisruptionReq) -> Dict[str, Any]:
+    if req.kind == "RESTORE":
+        STATE.active_disruptions = []
+        _recompute_disrupted_venue()
+        STATE.baseline_table_overrides = {}
+        STATE.pending_repair = None
+        STATE.pending_changes = []
+        STATE.pending_diagnosis = None
+        if STATE.active_plan:
+            STATE.run_status = "SUCCEEDED"
+            STATE.run_stage = "COMPLETED"
+        STATE.save()
+        return _serialize_state()
+
+    if req.kind not in ("HEATER_OUT", "BARAAT_DOOR_OPEN"):
+        raise HTTPException(status_code=422, detail=f"Unsupported disruption kind: {req.kind}")
+
+    if not STATE.baseline_table_overrides:
+        STATE.baseline_table_overrides = {
+            t.id: {"warmthOverride": t.warmthOverride, "draughtRiskOverride": t.draughtRiskOverride}
+            for t in STATE.problem.venue.tables
+        }
+
+    default_kind = "heater" if req.kind == "HEATER_OUT" else "door"
+    target = next(
+        (
+            f
+            for f in STATE.problem.venue.features
+            if (req.targetId and f.id == req.targetId) or (not req.targetId and f.kind == default_kind)
+        ),
+        None,
+    )
+    if target is None:
+        raise HTTPException(status_code=404, detail=f"Venue feature not found for {req.kind}")
+
+    # Toggle off if already active, otherwise activate.
+    existing_idx = next(
+        (i for i, d in enumerate(STATE.active_disruptions) if d.get("kind") == req.kind and d.get("targetId") == target.id),
+        None,
+    )
+    if existing_idx is not None:
+        STATE.active_disruptions.pop(existing_idx)
+        _recompute_disrupted_venue()
+        if not STATE.active_disruptions:
+            STATE.baseline_table_overrides = {}
+    else:
+        label = (
+            f"{target.name} offline"
+            if req.kind == "HEATER_OUT"
+            else f"{target.name} open for baraat"
+        )
+        STATE.active_disruptions.append({"kind": req.kind, "targetId": target.id, "label": label})
+        impacted_ids = _recompute_disrupted_venue()
+        STATE.active_disruptions[-1]["affectedTableIds"] = impacted_ids
+
+    STATE.pending_repair = None
+    STATE.pending_changes = []
+    STATE.pending_diagnosis = None
+    if req.autoRebalance and STATE.active_plan and STATE.active_disruptions:
+        return rebalance_disruption()
+    STATE.save()
+    return _serialize_state()
+
+
+@app.post("/api/disruption/rebalance")
+def rebalance_disruption() -> Dict[str, Any]:
+    if not STATE.active_plan:
+        raise HTTPException(status_code=400, detail="Generate an initial seating plan first.")
+    STATE.run_stage = "REPAIR_LADDER"
+    STATE.run_status = "RUNNING"
+    repaired = repair_violations(STATE.problem, STATE.active_plan)
+    if repaired.status in ("INFEASIBLE", "UNKNOWN"):
+        STATE.pending_diagnosis = repaired.diagnosis
+        STATE.run_status = "UNKNOWN" if repaired.status == "UNKNOWN" else "WAITING_RELAXATION"
+        STATE.run_stage = "TIME_LIMIT" if repaired.status == "UNKNOWN" else "INFEASIBLE_DIAGNOSIS"
+        STATE.save()
+        return _serialize_state()
+
+    indep_hard = [
+        v for v in validate_plan(STATE.problem, repaired, STATE.derived_tables) if v.severity == "HARD"
+    ]
+    if indep_hard:
+        raise HTTPException(status_code=400, detail="Validator rejected disruption repair plan.")
+
+    STATE.pending_changes = []
+    STATE.pending_repair = repaired
+    STATE.run_status = "WAITING_APPROVAL"
+    STATE.run_stage = "AWAITING_HOST_APPROVAL"
+    STATE.save()
+    return _serialize_state()
+
+
+@app.post("/api/rsvp/parse-whatsapp")
+def parse_whatsapp_message(req: WhatsAppParseReq) -> Dict[str, Any]:
+    if not req.message.strip():
+        raise HTTPException(status_code=422, detail="WhatsApp message cannot be empty.")
+    return parse_whatsapp_rsvp(req.message, STATE.problem.parties)
+
+
+@app.get("/api/family-card/{party_id}")
+def get_family_share_card(party_id: str, lang: str = "en", usePending: bool = False) -> Dict[str, Any]:
+    plan = STATE.pending_repair if (usePending and STATE.pending_repair) else STATE.active_plan
+    if not plan:
+        raise HTTPException(status_code=400, detail="Generate a seating plan first.")
+
+    # Support previewing newly proposed parties from pending_changes before approval
+    problem = STATE.problem
+    if usePending and STATE.pending_changes:
+        for ch in STATE.pending_changes:
+            problem = apply_rsvp_change(problem, ch)
+    derived = derive_tables(problem)
+    table_map = {t.id: t for t in derived}
+
+    party = next((p for p in problem.parties if p.id == party_id), None)
+    if not party:
+        raise HTTPException(status_code=404, detail="Party not found.")
+
+    members = [g for g in problem.guests if g.partyId == party_id]
+    seats: List[Dict[str, Any]] = []
+    assigned_tables: List[str] = []
+    needs_step_free = False
+    for g in members:
+        a = plan.assignments.get(g.id)
+        if not a:
+            continue
+        tb = table_map.get(a.tableId)
+        assigned_tables.append(a.tableId)
+        if g.wheelchair or (tb and tb.accessible):
+            needs_step_free = True
+        seats.append(
+            {
+                "name": g.name,
+                "tableId": a.tableId,
+                "tableName": tb.name if tb else a.tableId,
+                "seatNumber": a.seatIndex + 1,
+                "meal": g.meal or "VEG",
+            }
+        )
+
+    unique_tables = sorted(dict.fromkeys(assigned_tables))
+    table_names = [table_map[tid].name if tid in table_map else tid for tid in unique_tables]
+    table_str = ", ".join(table_names) if table_names else "TBD"
+    has_warm = any(table_map[tid].tier == "A" and not table_map[tid].draughtRisk for tid in unique_tables if tid in table_map)
+
+    if lang == "hi":
+        route_note = (
+            f"साइड रैंप (W) से प्रवेश करें → स्टेप-फ्री हरे रास्ते से {table_str} तक पहुँचें।"
+            if needs_step_free
+            else f"मुख्य प्रवेश द्वार से अंदर आकर सीधे {table_str} पर जाएँ।"
+        )
+        comfort_note = "यह टेबल गरम और हवा से सुरक्षित ज़ोन में है।" if has_warm else ""
+        whatsapp_text = (
+            f"नमस्ते {party.name}! {STATE.problem.eventName} में आपका स्वागत है।\n"
+            f"आपकी टेबल: {table_str}\n"
+            f"{route_note}"
+            + (f"\n{comfort_note}" if comfort_note else "")
+            + "\nकृपया अपने नाम के अनुसार सीट संख्या देख लें। जल्द मिलते हैं!"
+        )
+    else:
+        route_note = (
+            f"Enter via Side Ramp (W) → follow the step-free dashed green route directly to {table_str}."
+            if needs_step_free
+            else f"Enter via Main Entrance and proceed straight to {table_str}."
+        )
+        comfort_note = "Assigned in a warm, draught-protected zone." if has_warm else ""
+        whatsapp_text = (
+            f"Namaste {party.name}! Welcome to {STATE.problem.eventName}.\n"
+            f"Your table: {table_str}\n"
+            f"{route_note}"
+            + (f"\n{comfort_note}" if comfort_note else "")
+            + "\nSeats: "
+            + ", ".join(f"{s['name']} (Seat #{s['seatNumber']})" for s in seats)
+            + "\nLooking forward to celebrating with you!"
+        )
+
+    return {
+        "partyId": party.id,
+        "partyName": party.name,
+        "eventName": STATE.problem.eventName,
+        "planVersion": plan.versionNumber,
+        "lang": "hi" if lang == "hi" else "en",
+        "tables": table_names,
+        "seats": seats,
+        "routeNote": route_note,
+        "comfortNote": comfort_note,
+        "whatsappText": whatsapp_text,
+        "privacyScoped": True,
+        "omittedFields": ["otherGuests", "keepApartRules", "medicalFlags", "plannerNotes"],
+    }
 
 
 @app.get("/api/exports/caterer.csv", response_class=PlainTextResponse)
@@ -632,4 +971,15 @@ def export_seating_pdf() -> Response:
 
 _WEB_DIST = ROOT / "web" / "dist"
 if _WEB_DIST.exists():
-    app.mount("/", StaticFiles(directory=str(_WEB_DIST), html=True), name="web")
+    @app.get("/{full_path:path}")
+    def serve_spa(full_path: str) -> Response:
+        if full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="API route not found")
+        candidate = (_WEB_DIST / full_path).resolve()
+        try:
+            candidate.relative_to(_WEB_DIST.resolve())
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail="Not found") from exc
+        if full_path and candidate.is_file():
+            return FileResponse(str(candidate))
+        return FileResponse(str(_WEB_DIST / "index.html"))

@@ -1,4 +1,11 @@
+from pathlib import Path
+import sys
+
 import pytest
+
+ROOT = Path(__file__).resolve().parents[3]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 from scripts.winter_hall import ACCESSIBLE, DRAUGHT, WARM, build_winter_hall_problem
 from seating_core.engines import CpSatEngine

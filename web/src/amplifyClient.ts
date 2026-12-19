@@ -34,6 +34,55 @@ export function subscribeAmplifySolveRun(
   return () => sub.unsubscribe();
 }
 
+export interface ActiveDisruption {
+  kind: "HEATER_OUT" | "BARAAT_DOOR_OPEN";
+  targetId: string;
+  label: string;
+  affectedTableIds?: string[];
+}
+
+export interface WhatsAppDraft {
+  source: string;
+  requiresHumanConfirmation: boolean;
+  changeType: "ADD_PARTY" | "CANCEL_PARTY";
+  partyName: string;
+  matchedPartyId: string | null;
+  partySize: number;
+  wheelchair: boolean;
+  coldSensitive: boolean;
+  prefersWarm: boolean;
+  meal: "VEG" | "JAIN" | "VEGAN" | "NON_VEG" | "KIDS";
+  suggestedKeepApart: Array<{
+    guestAName: string;
+    guestBName: string;
+    minTableDistance: number;
+    reason: string;
+  }>;
+  scrubbedPreview: string;
+  confidenceNotes: string[];
+}
+
+export interface FamilyShareCard {
+  partyId: string;
+  partyName: string;
+  eventName: string;
+  planVersion: number;
+  lang: "en" | "hi";
+  tables: string[];
+  seats: Array<{
+    name: string;
+    tableId: string;
+    tableName: string;
+    seatNumber: number;
+    meal: string;
+  }>;
+  routeNote: string;
+  comfortNote: string;
+  whatsappText: string;
+  privacyScoped: boolean;
+  omittedFields: string[];
+}
+
 export interface FullAppState {
   problem: SeatingProblem;
   derivedTables: TableDerived[];
@@ -41,6 +90,7 @@ export interface FullAppState {
   versions: SeatingPlan[];
   pendingRepair: SeatingPlan | null;
   pendingDiagnosis: any | null;
+  activeDisruptions?: ActiveDisruption[];
   runState: {
     stage: string;
     status: string;
@@ -104,4 +154,20 @@ export const apiClient = {
     req<FullAppState>("/api/rsvp", { method: "POST", body: JSON.stringify(change) }),
   decideRsvp: (approved: boolean) =>
     req<FullAppState>("/api/rsvp/decide", { method: "POST", body: JSON.stringify({ approved }) }),
+  triggerDisruption: (kind: "HEATER_OUT" | "BARAAT_DOOR_OPEN" | "RESTORE", targetId?: string, autoRebalance = false) =>
+    req<FullAppState>("/api/disruption", {
+      method: "POST",
+      body: JSON.stringify({ kind, targetId, autoRebalance }),
+    }),
+  rebalanceDisruption: () =>
+    req<FullAppState>("/api/disruption/rebalance", { method: "POST" }),
+  parseWhatsappRsvp: (message: string) =>
+    req<WhatsAppDraft>("/api/rsvp/parse-whatsapp", {
+      method: "POST",
+      body: JSON.stringify({ message }),
+    }),
+  getFamilyShareCard: (partyId: string, lang: "en" | "hi" = "en", usePending = false) =>
+    req<FamilyShareCard>(
+      `/api/family-card/${encodeURIComponent(partyId)}?lang=${lang}&usePending=${usePending ? "true" : "false"}`
+    ),
 };

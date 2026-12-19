@@ -535,6 +535,145 @@ def _table_type(t: TableDerived) -> str:
     return "normal"
 
 
+def _try_fast_l0_closure(
+    updated: SeatingProblem,
+    tables: List[TableDerived],
+    hops: Dict[Tuple[str, str], int],
+    base_plan: SeatingPlan,
+    displaced_pids: Set[str],
+    next_ver: int,
+    t_total: float,
+) -> Optional[SeatingPlan]:
+    """Sub-second displaced-only L0 closure: keep all non-displaced guests fixed and re-seat displaced units into free seats."""
+    units, _, _ = build_solver_units(updated, tables)
+    guest_by_id = {g.id: g for g in updated.guests}
+    must_together_gids = {
+        gid for mst in (updated.rules.mustSitTogether or []) for gid in mst.guestIds
+    }
+    displaced_units = [u for u in units if u.party_id in displaced_pids]
+    if any(gid in must_together_gids for u in displaced_units for gid in u.guest_ids):
+        return None
+
+    warmth_floor = updated.warmthFloor if updated.warmthFloor is not None else 6.0
+    max_walk = updated.maxWalkMeters if updated.maxWalkMeters is not None else 16.0
+    table_map = {t.id: t for t in tables}
+
+    guest_table_map: Dict[str, str] = {}
+    used_eq: Dict[str, int] = defaultdict(int)
+    used_wc: Dict[str, int] = defaultdict(int)
+
+    for u in units:
+        if u.party_id in displaced_pids:
+            continue
+        existing_tids = {
+            base_plan.assignments[gid].tableId
+            for gid in u.guest_ids
+            if gid in base_plan.assignments
+        }
+        if len(existing_tids) != 1:
+            return None
+        tid = next(iter(existing_tids))
+        tb = table_map.get(tid)
+        if not tb or tb.closed:
+            return None
+        used_eq[tid] += u.seat_equivalents
+        used_wc[tid] += u.wheelchair_count
+        for gid in u.guest_ids:
+            guest_table_map[gid] = tid
+
+    # Place most-constrained displaced units first.
+    displaced_units.sort(
+        key=lambda u: (
+            -u.wheelchair_count,
+            -int(u.has_cold_sensitive),
+            -int(u.has_mobility_walk_limit),
+            -u.seat_equivalents,
+            -u.need_score,
+            u.unit_id,
+        )
+    )
+    ka_rules = updated.rules.keepApart or []
+    for u in displaced_units:
+        u_gids = set(u.guest_ids)
+        u_prefers_warm = any(guest_by_id[gid].prefersWarm for gid in u.guest_ids if gid in guest_by_id)
+        cands = []
+        for t in tables:
+            if t.closed:
+                continue
+            if u.pinned_tables and t.id not in u.pinned_tables:
+                continue
+            if used_eq[t.id] + u.seat_equivalents > t.capacity:
+                continue
+            if u.wheelchair_count > 0 and (
+                not t.accessible or t.draughtRisk or used_wc[t.id] + u.wheelchair_count > t.wheelchairSlots
+            ):
+                continue
+            if u.has_cold_sensitive and (t.draughtRisk or t.warmth < warmth_floor):
+                continue
+            if u.has_mobility_walk_limit and (
+                not t.accessible or t.distEntrance > max_walk or t.distRestroom > max_walk
+            ):
+                continue
+            ka_blocked = False
+            for r in ka_rules:
+                min_d = r.minTableDistance if r.minTableDistance is not None else 2
+                if r.guestA in u_gids and r.guestB in guest_table_map:
+                    if hops.get((t.id, guest_table_map[r.guestB]), 99) < min_d:
+                        ka_blocked = True
+                        break
+                elif r.guestB in u_gids and r.guestA in guest_table_map:
+                    if hops.get((t.id, guest_table_map[r.guestA]), 99) < min_d:
+                        ka_blocked = True
+                        break
+            if ka_blocked:
+                continue
+            cands.append(t)
+        if not cands:
+            return None
+        chosen = max(
+            cands,
+            key=lambda tb: (
+                1 if (u_prefers_warm and not tb.draughtRisk and tb.tier == "A") else 0,
+                u.need_score * tb.warmth,
+                tb.capacity - used_eq[tb.id],
+                tb.id,
+            ),
+        )
+        used_eq[chosen.id] += u.seat_equivalents
+        used_wc[chosen.id] += u.wheelchair_count
+        for gid in u.guest_ids:
+            guest_table_map[gid] = chosen.id
+
+    assignments = SeatAllocator().allocate(tables, updated.guests, guest_table_map, updated.rules)
+    cand = SeatingPlan(
+        planId=f"plan-{uuid.uuid4().hex[:8]}",
+        versionNumber=next_ver,
+        parentVersion=base_plan.versionNumber,
+        source="REPAIR",
+        engine="CpSatEngine",
+        weightProfile=updated.weightProfile or "balanced",
+        status="FEASIBLE",
+        wallTimeSeconds=round(time.perf_counter() - t_total, 3),
+        assignments=assignments,
+        derivedTables=_table_refs(tables),
+        scoreBreakdown=compute_score_breakdown(updated, tables, assignments, hops),
+        violations=[],
+        explanations={},
+    )
+    violations = validate_plan(updated, cand, derived_tables=tables, hop_distances=hops)
+    if [v for v in violations if v.severity == "HARD"]:
+        return None
+    diff = compute_repair_diff(updated, base_plan, assignments, "L0")
+    return cand.model_copy(
+        update={
+            "wallTimeSeconds": round(time.perf_counter() - t_total, 3),
+            "violations": violations,
+            "explanations": explain_all_guests(updated, cand, derived_tables=tables),
+            "diff": diff.model_dump(),
+        }
+    )
+
+
 def repair_table_closure(
     problem: SeatingProblem,
     base_plan: SeatingPlan,
@@ -588,6 +727,18 @@ def repair_table_closure(
                     "explanations": explain_all_guests(updated, cand, derived_tables=tables),
                 }
             )
+
+    fast_l0 = _try_fast_l0_closure(
+        updated=updated,
+        tables=tables,
+        hops=hops,
+        base_plan=base_plan,
+        displaced_pids=displaced_pids,
+        next_ver=next_ver,
+        t_total=t_total,
+    )
+    if fast_l0 is not None:
+        return fast_l0
 
     adj_tables = {
         adj_id
@@ -645,9 +796,151 @@ def repair_table_closure(
         last_plan = cand
 
         if cand.status in ("OPTIMAL", "FEASIBLE") and not hard_v:
-            return cand
+            indep_hard = [
+                v
+                for v in validate_plan(updated, cand, derived_tables=tables, hop_distances=hops)
+                if v.severity == "HARD"
+            ]
+            if not indep_hard:
+                return cand
         # If all tables are free (no restricted neighborhood) and CP-SAT proved INFEASIBLE,
         # no wider step can succeed; return the proven infeasibility explanation immediately.
+        if cand.status == "INFEASIBLE" and free_tables == all_open_ids:
+            return cand
+
+    assert last_plan is not None
+    return last_plan
+
+
+def repair_violations(
+    problem: SeatingProblem,
+    base_plan: SeatingPlan,
+) -> SeatingPlan:
+    """
+    Minimal-move repair after a live venue physics change (e.g., heater outage or open baraat door).
+    Only parties currently experiencing a hard violation (plus unseated guests) are initially unfixed,
+    escalating L0 -> L1 -> L2 -> L3 with independent validate_plan() gating.
+    """
+    t_total = time.perf_counter()
+    updated = normalize_problem_guests(problem)
+    tables = derive_tables(updated)
+    hops = compute_table_hop_distances(tables)
+    table_map = {t.id: t for t in tables}
+    next_ver = base_plan.versionNumber + 1
+
+    current_violations = validate_plan(updated, base_plan, derived_tables=tables, hop_distances=hops)
+    hard_now = [v for v in current_violations if v.severity == "HARD"]
+    if not hard_now:
+        kept = {
+            g.id: base_plan.assignments[g.id]
+            for g in updated.guests
+            if g.id in base_plan.assignments
+        }
+        diff = compute_repair_diff(updated, base_plan, kept, "L0")
+        return base_plan.model_copy(
+            update={
+                "versionNumber": next_ver,
+                "parentVersion": base_plan.versionNumber,
+                "source": "REPAIR",
+                "status": "FEASIBLE",
+                "wallTimeSeconds": round(time.perf_counter() - t_total, 3),
+                "violations": current_violations,
+                "explanations": explain_all_guests(updated, base_plan, derived_tables=tables),
+                "diff": diff.model_dump(),
+            }
+        )
+
+    guest_by_id = {g.id: g for g in updated.guests}
+    impacted_tids: Set[str] = set()
+    displaced_pids: Set[str] = set()
+    for v in hard_now:
+        for tid in v.tableIds or []:
+            impacted_tids.add(tid)
+        for gid in v.guestIds or []:
+            if gid in guest_by_id:
+                displaced_pids.add(guest_by_id[gid].partyId)
+    for g in updated.guests:
+        a = base_plan.assignments.get(g.id)
+        if a is None or a.tableId in impacted_tids:
+            if a is None:
+                displaced_pids.add(g.partyId)
+
+    # Also treat any cold-sensitive or wheelchair guest currently on a violating table as displaced.
+    for g in updated.guests:
+        a = base_plan.assignments.get(g.id)
+        if a and a.tableId in impacted_tids and (g.coldSensitive or g.wheelchair):
+            displaced_pids.add(g.partyId)
+
+    fast_l0 = _try_fast_l0_closure(
+        updated=updated,
+        tables=tables,
+        hops=hops,
+        base_plan=base_plan,
+        displaced_pids=displaced_pids,
+        next_ver=next_ver,
+        t_total=t_total,
+    )
+    if fast_l0 is not None:
+        return fast_l0
+
+    adj_tables = {
+        adj_id
+        for tid in impacted_tids
+        if tid in table_map
+        for adj_id in table_map[tid].adjacentTableIds
+        if adj_id in table_map and not table_map[adj_id].closed
+    }
+    safe_warm_tables = {
+        t.id for t in tables if not t.closed and not t.draughtRisk and t.warmth >= (updated.warmthFloor or 6.0)
+    }
+    all_open_ids = {t.id for t in tables if not t.closed}
+
+    steps: List[Tuple[str, Set[str], float, bool]] = [
+        ("L0", set(), 3.0, True),
+        ("L1", impacted_tids | adj_tables, 6.0, True),
+        ("L2", impacted_tids | adj_tables | safe_warm_tables, 12.0, True),
+        ("L3", all_open_ids, 18.0, True),
+        ("L3", all_open_ids, 30.0, False),
+    ]
+    engine = CpSatEngine()
+    last_plan: Optional[SeatingPlan] = None
+    for lvl, free_tables, time_lim, use_stability in steps:
+        if free_tables == all_open_ids:
+            fixed_guests: Optional[Dict[str, str]] = None
+        else:
+            fixed_guests = {
+                g.id: base_plan.assignments[g.id].tableId
+                for g in updated.guests
+                if g.id in base_plan.assignments
+                and g.partyId not in displaced_pids
+                and base_plan.assignments[g.id].tableId not in free_tables
+            }
+        cand = engine.solve(
+            problem=updated,
+            base_assignments=base_plan.assignments if use_stability else None,
+            fixed_guests=fixed_guests if fixed_guests else None,
+            time_budget_s=time_lim,
+            version_number=next_ver,
+            source="REPAIR",
+        )
+        hard_v = [v for v in cand.violations if v.severity == "HARD"]
+        diff = compute_repair_diff(updated, base_plan, cand.assignments, lvl)
+        cand = cand.model_copy(
+            update={
+                "parentVersion": base_plan.versionNumber,
+                "wallTimeSeconds": round(time.perf_counter() - t_total, 3),
+                "diff": diff.model_dump(),
+            }
+        )
+        last_plan = cand
+        if cand.status in ("OPTIMAL", "FEASIBLE") and not hard_v:
+            indep_hard = [
+                v
+                for v in validate_plan(updated, cand, derived_tables=tables, hop_distances=hops)
+                if v.severity == "HARD"
+            ]
+            if not indep_hard:
+                return cand
         if cand.status == "INFEASIBLE" and free_tables == all_open_ids:
             return cand
 
