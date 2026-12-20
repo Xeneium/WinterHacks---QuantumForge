@@ -1,0 +1,23 @@
+version: 1
+backend:
+  phases:
+    build:
+      commands:
+        - npm ci
+        - npx ampx pipeline-deploy --branch $AWS_BRANCH --app-id $AWS_APP_ID --outputs-out-dir web/src
+frontend:
+  phases:
+    preBuild:
+      commands:
+        - npm ci --prefix web
+    build:
+      commands:
+        - npm run build --prefix web
+  artifacts:
+    baseDirectory: web/dist
+    files:
+      - '**/*'
+  cache:
+    paths:
+      - node_modules/**/*
+      - web/node_modules/**/*

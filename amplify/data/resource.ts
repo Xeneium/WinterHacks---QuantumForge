@@ -1,7 +1,10 @@
 import { type ClientSchema, a, defineData } from "@aws-amplify/backend";
 import { approveRepairFn } from "../functions/approve-repair/resource";
 import { chooseRelaxationFn } from "../functions/choose-relaxation/resource";
+import { exportPlanFn } from "../functions/export-plan/resource";
 import { parseRulesFn } from "../functions/parse-rules/resource";
+import { rebalanceDisruptionFn } from "../functions/rebalance-disruption/resource";
+import { seedDemoFn } from "../functions/seed-demo/resource";
 import { startSolveFn } from "../functions/start-solve/resource";
 import { submitRsvpFn } from "../functions/submit-rsvp/resource";
 import { validatePlanFn } from "../functions/validate-plan/resource";
@@ -130,6 +133,7 @@ const schema = a.schema({
       assignmentsJson: a.json().required(),
       scoreBreakdownJson: a.json().required(),
       violationsJson: a.json().required(),
+      explanationsJson: a.json(),
       diffJson: a.json(),
       planS3Key: a.string(),
     })
@@ -180,6 +184,28 @@ const schema = a.schema({
 
   ValidatePlanOutput: a.customType({
     valid: a.boolean().required(),
+    violationsJson: a.string().required(),
+    versionNumber: a.integer(),
+  }),
+
+  ExportPlanOutput: a.customType({
+    url: a.string().required(),
+    filename: a.string().required(),
+    s3Key: a.string().required(),
+    expiresInSeconds: a.integer().required(),
+  }),
+
+  SeedDemoOutput: a.customType({
+    eventId: a.id().required(),
+    problemKey: a.string().required(),
+    partyCount: a.integer().required(),
+    guestCount: a.integer().required(),
+    tableCount: a.integer().required(),
+  }),
+
+  RebalanceOutput: a.customType({
+    feasible: a.boolean().required(),
+    versionNumber: a.integer().required(),
     violationsJson: a.string().required(),
   }),
 
@@ -233,6 +259,7 @@ const schema = a.schema({
     .arguments({
       eventId: a.id().required(),
       planJson: a.string().required(),
+      persistIfValid: a.boolean(),
     })
     .returns(a.ref("ValidatePlanOutput"))
     .handler(a.handler.function(validatePlanFn))
@@ -246,6 +273,37 @@ const schema = a.schema({
     })
     .returns(a.string())
     .handler(a.handler.function(parseRulesFn))
+    .authorization((allow) => [allow.authenticated(), allow.groups(["Planner"])]),
+
+  exportPlan: a
+    .mutation()
+    .arguments({
+      eventId: a.id().required(),
+      exportType: a.string().required(),
+    })
+    .returns(a.ref("ExportPlanOutput"))
+    .handler(a.handler.function(exportPlanFn))
+    .authorization((allow) => [allow.authenticated(), allow.groups(["Planner", "FamilyViewer"])]),
+
+  seedDemoEvent: a
+    .mutation()
+    .arguments({
+      eventId: a.id(),
+      eventName: a.string(),
+    })
+    .returns(a.ref("SeedDemoOutput"))
+    .handler(a.handler.function(seedDemoFn))
+    .authorization((allow) => [allow.authenticated(), allow.groups(["Planner"])]),
+
+  rebalanceDisruption: a
+    .mutation()
+    .arguments({
+      eventId: a.id().required(),
+      venueJson: a.string(),
+      closedTablesJson: a.string(),
+    })
+    .returns(a.ref("RebalanceOutput"))
+    .handler(a.handler.function(rebalanceDisruptionFn))
     .authorization((allow) => [allow.authenticated(), allow.groups(["Planner"])]),
 });
 

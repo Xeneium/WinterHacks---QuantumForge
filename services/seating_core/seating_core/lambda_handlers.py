@@ -4,13 +4,20 @@ import json
 import os
 from pathlib import Path
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
 
+from .demo_seed import build_winter_hall_problem
 from .domain import normalize_problem_guests
 from .engines import CpSatEngine, LocalSearchEngine, _build_suggestions
+from .exporters import (
+    export_caterer_csv,
+    export_seating_pdf_bytes,
+    export_table_cards_txt,
+    export_usher_csv,
+)
 from .generated_models import RsvpChange, SeatingPlan, SeatingProblem
 from .geometry import derive_tables
-from .repair import apply_rsvp_change, repair
+from .repair import apply_rsvp_change, repair, repair_violations
 from .validator import validate_plan
 
 
@@ -26,20 +33,25 @@ def _read_json(bucket: str, key: str) -> Dict[str, Any]:
 
 
 def _write_json(bucket: str, key: str, data: Dict[str, Any]) -> Dict[str, str]:
-    local_dir = os.environ.get("LOCAL_S3_DIR")
     body = json.dumps(data)
+    _write_bytes(bucket, key, body.encode("utf-8"), content_type="application/json")
+    return {"s3Bucket": bucket, "s3Key": key}
+
+
+def _write_bytes(bucket: str, key: str, data: bytes, content_type: str = "application/octet-stream") -> Dict[str, str]:
+    local_dir = os.environ.get("LOCAL_S3_DIR")
     if local_dir:
         path = Path(local_dir) / bucket / key
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(body, encoding="utf-8")
+        path.write_bytes(data)
         return {"s3Bucket": bucket, "s3Key": key}
     import boto3
 
     boto3.client("s3").put_object(
         Bucket=bucket,
         Key=key,
-        Body=body.encode("utf-8"),
-        ContentType="application/json",
+        Body=data,
+        ContentType=content_type,
         ServerSideEncryption="AES256",
     )
     return {"s3Bucket": bucket, "s3Key": key}
@@ -94,7 +106,6 @@ def validate_event_handler(event: Dict[str, Any], _ctx: Any = None) -> Dict[str,
     if total_eq > open_cap:
         errors.append(f"Impossible capacity: {total_eq} seat-equivalents > {open_cap} open seats.")
 
-    # Check keep-apart self-loops or impossible pin cycles
     ka_by_pair = {(r.guestA, r.guestB) for r in (problem.rules.keepApart or [])}
     for a, b in ka_by_pair:
         if a == b:
@@ -113,8 +124,11 @@ def build_problem_handler(event: Dict[str, Any], _ctx: Any = None) -> Dict[str, 
     run_id = event["runId"]
     raw = _read_json(bucket, event["rawProblemKey"])
     problem = normalize_problem_guests(SeatingProblem(**raw))
+    dumped = problem.model_dump()
     out_key = f"runs/{problem.eventId}/{run_id}/problem.json"
-    _write_json(bucket, out_key, problem.model_dump())
+    _write_json(bucket, out_key, dumped)
+    # Keep latest problem pointer current for validatePlan & subsequent repair workflows
+    _write_json(bucket, f"runs/{problem.eventId}/latest/problem.json", dumped)
     return {
         "s3Bucket": bucket,
         "problemKey": out_key,
@@ -134,7 +148,6 @@ def solve_strategy_handler(event: Dict[str, Any], _ctx: Any = None) -> Dict[str,
     problem = SeatingProblem(**raw).model_copy(update={"weightProfile": profile})
     plan = CpSatEngine().solve(problem, time_budget_s=float(event.get("timeBudgetSeconds", 25.0)))
 
-    # Fallback to LocalSearchEngine if CP-SAT timed out without solution (status check)
     if plan.status == "UNKNOWN":
         plan = LocalSearchEngine().solve(problem)
 
@@ -170,15 +183,15 @@ def pick_best_handler(event: Dict[str, Any], _ctx: Any = None) -> Dict[str, Any]
     problem = SeatingProblem(**_read_json(bucket, problem_key))
     tables = derive_tables(problem)
     valid_candidates: List[Dict[str, Any]] = []
+    last_violations: List[Dict[str, Any]] = []
 
     for c in candidates:
         plan_dict = _read_json(bucket, c["planKey"])
         plan = SeatingPlan(**plan_dict)
-        if plan.status not in ("OPTIMAL", "FEASIBLE", "LOCAL_SEARCH"):
-            continue
-        # Independent re-validation before any plan can ever win
-        hard_v = [v for v in validate_plan(problem, plan, derived_tables=tables) if v.severity == "HARD"]
-        if hard_v:
+        all_v = validate_plan(problem, plan, derived_tables=tables)
+        hard_v = [v for v in all_v if v.severity == "HARD"]
+        if hard_v or plan.status not in ("OPTIMAL", "FEASIBLE", "LOCAL_SEARCH"):
+            last_violations = [v.model_dump() for v in all_v]
             continue
         valid_candidates.append(
             {
@@ -194,7 +207,12 @@ def pick_best_handler(event: Dict[str, Any], _ctx: Any = None) -> Dict[str, Any]
         )
 
     if not valid_candidates:
-        return {"feasible": False, "s3Bucket": bucket, "problemKey": problem_key}
+        return {
+            "feasible": False,
+            "s3Bucket": bucket,
+            "problemKey": problem_key,
+            "violations": last_violations,
+        }
 
     best = max(valid_candidates, key=lambda x: x["rankTuple"])
     return {
@@ -203,6 +221,7 @@ def pick_best_handler(event: Dict[str, Any], _ctx: Any = None) -> Dict[str, Any]
         "winningProfile": best["profile"],
         "planKey": best["planKey"],
         "scoreBreakdown": best["scoreBreakdown"],
+        "violations": [],
     }
 
 
@@ -213,7 +232,6 @@ def diagnose_infeasibility_handler(event: Dict[str, Any], _ctx: Any = None) -> D
     problem = normalize_problem_guests(SeatingProblem(**_read_json(bucket, problem_key)))
     tables = derive_tables(problem)
 
-    # Check if an earlier candidate already wrote a diagnosis, else compute directly
     diag_msg, suggs = _build_suggestions(problem, tables, ["capacity", "draught", "wheelchair"])
     diag_data = {
         "summary": diag_msg,
@@ -283,6 +301,7 @@ def apply_rsvp_change_handler(event: Dict[str, Any], _ctx: Any = None) -> Dict[s
     return {
         "s3Bucket": bucket,
         "problemKey": out_key,
+        "problemAfterKey": out_key,
         "basePlanKey": event["basePlanKey"],
         "changes": [c.model_dump() for c in changes],
         "levelIndex": 0,
@@ -296,10 +315,15 @@ def repair_step_handler(event: Dict[str, Any], _ctx: Any = None) -> Dict[str, An
 
     bucket = event["s3Bucket"]
     run_id = event["runId"]
-    # Note: repair() takes pre-change problem or post-change problem? apply_rsvp_change is idempotent or we pass pre-change problemKey!
     problem = SeatingProblem(**_read_json(bucket, event["preChangeProblemKey"]))
     base_plan = SeatingPlan(**_read_json(bucket, event["basePlanKey"]))
     changes = [RsvpChange(**c) for c in event["changes"]]
+
+    updated_prob = problem
+    for ch in changes:
+        updated_prob = apply_rsvp_change(updated_prob, ch)
+    problem_after_key = f"runs/{problem.eventId}/{run_id}/problem_after_rsvp.json"
+    _write_json(bucket, problem_after_key, updated_prob.model_dump())
 
     cand = repair(problem, base_plan, changes, level=lvl)
     hard_v = [v for v in cand.violations if v.severity == "HARD"]
@@ -320,6 +344,7 @@ def repair_step_handler(event: Dict[str, Any], _ctx: Any = None) -> Dict[str, An
     return {
         "s3Bucket": bucket,
         "planKey": plan_key,
+        "problemKey": problem_after_key,
         "levelUsed": lvl,
         "nextLevelIndex": idx + 1,
         "hasMoreLevels": idx + 1 < len(levels),
@@ -327,4 +352,109 @@ def repair_step_handler(event: Dict[str, Any], _ctx: Any = None) -> Dict[str, An
         "movedPartyCount": moved_parties,
         "approvalNeeded": moved_parties > int(event.get("approvalThreshold", 4)),
         "diff": cand.diff,
+    }
+
+
+def export_plan_handler(event: Dict[str, Any], _ctx: Any = None) -> Dict[str, Any]:
+    """Generate PDF/CSV/TXT exports into private S3 exports/* prefix and return a 5-min presigned URL."""
+    bucket = event["s3Bucket"]
+    event_id = event["eventId"]
+    export_type = str(event.get("exportType", "pdf")).lower()
+    problem_key = event.get("problemKey") or f"runs/{event_id}/latest/problem.json"
+    plan_key = event.get("planKey") or f"runs/{event_id}/latest/plan.json"
+
+    problem = SeatingProblem(**_read_json(bucket, problem_key))
+    plan = SeatingPlan(**_read_json(bucket, plan_key))
+    derived = derive_tables(problem)
+
+    if export_type == "caterer":
+        body = export_caterer_csv(problem, derived, plan).encode("utf-8")
+        filename = "caterer-sheet.csv"
+        ctype = "text/csv"
+    elif export_type == "usher":
+        body = export_usher_csv(problem, plan).encode("utf-8")
+        filename = "usher-sheet.csv"
+        ctype = "text/csv"
+    elif export_type == "cards":
+        body = export_table_cards_txt(problem, derived, plan).encode("utf-8")
+        filename = "table-cards.txt"
+        ctype = "text/plain"
+    elif export_type == "pdf":
+        body = export_seating_pdf_bytes(problem, derived, plan)
+        filename = "seating-chart.pdf"
+        ctype = "application/pdf"
+    else:
+        raise ValueError(f"Unsupported exportType: {export_type}")
+
+    ts = int(time.time())
+    s3_key = f"exports/{event_id}/{ts}-{filename}"
+    _write_bytes(bucket, s3_key, body, content_type=ctype)
+
+    local_dir = os.environ.get("LOCAL_S3_DIR")
+    if local_dir:
+        url = f"file://{(Path(local_dir) / bucket / s3_key).as_posix()}"
+    else:
+        import boto3
+
+        url = boto3.client("s3").generate_presigned_url(
+            "get_object",
+            Params={
+                "Bucket": bucket,
+                "Key": s3_key,
+                "ResponseContentDisposition": f'attachment; filename="{filename}"',
+            },
+            ExpiresIn=300,
+        )
+
+    return {
+        "s3Bucket": bucket,
+        "s3Key": s3_key,
+        "filename": filename,
+        "url": url,
+        "expiresInSeconds": 300,
+    }
+
+
+def seed_problem_handler(event: Dict[str, Any], _ctx: Any = None) -> Dict[str, Any]:
+    """Build deterministic 56-table Winter Hall seed inside container Lambda and persist S3 baseline."""
+    bucket = event["s3Bucket"]
+    event_id = str(event.get("eventId") or "demo-winter-hall-56")
+    event_name = str(event.get("eventName") or "Winter Hall · 400 guest demo")
+    problem = build_winter_hall_problem(event_id=event_id, event_name=event_name)
+    dumped = problem.model_dump()
+    out_key = f"runs/{event_id}/latest/problem.json"
+    _write_json(bucket, out_key, dumped)
+    return {"s3Bucket": bucket, "problemKey": out_key, "problem": dumped}
+
+
+def repair_violations_handler(event: Dict[str, Any], _ctx: Any = None) -> Dict[str, Any]:
+    """Rebalance constraint violations caused by live venue disruptions (minimal-move solver)."""
+    bucket = event["s3Bucket"]
+    event_id = event["eventId"]
+    problem_key = event.get("problemKey") or f"runs/{event_id}/latest/problem.json"
+    plan_key = event.get("planKey") or f"runs/{event_id}/latest/plan.json"
+
+    problem = SeatingProblem(**_read_json(bucket, problem_key))
+    base_plan = SeatingPlan(**_read_json(bucket, plan_key))
+    cand = repair_violations(problem, base_plan)
+    derived = derive_tables(problem)
+    hard_v = [v for v in validate_plan(problem, cand, derived) if v.severity == "HARD"]
+    feasible = cand.status in ("OPTIMAL", "FEASIBLE", "LOCAL_SEARCH") and len(hard_v) == 0
+
+    out_key = f"runs/{event_id}/disruption/repair_plan.json"
+    _write_json(bucket, out_key, cand.model_dump())
+    _emit_solver_emf(
+        event_id=event_id,
+        run_id=f"disrupt-{int(time.time())}",
+        status=cand.status,
+        objective=cand.scoreBreakdown.softTotal,
+        wall_time_s=cand.wallTimeSeconds,
+        conflicts=len(hard_v),
+    )
+    return {
+        "feasible": feasible,
+        "s3Bucket": bucket,
+        "planKey": out_key,
+        "plan": cand.model_dump(),
+        "violations": [v.model_dump() for v in hard_v],
     }

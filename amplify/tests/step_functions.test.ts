@@ -6,6 +6,7 @@ import { Match, Template } from "aws-cdk-lib/assertions";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as s3 from "aws-cdk-lib/aws-s3";
 import { ShaadiWorkflowsConstruct } from "../workflows/state_machines.ts";
+import { runCloudAuthTests } from "./cloud_auth.ts";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -70,6 +71,24 @@ template.hasResourceProperties("AWS::Lambda::Function", {
     Command: ["seating_core.lambda_handlers.repair_step_handler"],
   },
 });
+template.hasResourceProperties("AWS::Lambda::Function", {
+  PackageType: "Image",
+  ImageConfig: {
+    Command: ["seating_core.lambda_handlers.export_plan_handler"],
+  },
+});
+template.hasResourceProperties("AWS::Lambda::Function", {
+  PackageType: "Image",
+  ImageConfig: {
+    Command: ["seating_core.lambda_handlers.seed_problem_handler"],
+  },
+});
+template.hasResourceProperties("AWS::Lambda::Function", {
+  PackageType: "Image",
+  ImageConfig: {
+    Command: ["seating_core.lambda_handlers.repair_violations_handler"],
+  },
+});
 
 // 3. Assert every Task state inside both ASL definitions has Retry and Catch -> MarkRunFailed
 const smResources = Object.values(template.findResources("AWS::StepFunctions::StateMachine"));
@@ -117,4 +136,5 @@ for (const pol of policies) {
 
 // Ensure no unused Match import warning
 assert.ok(Match);
-console.log("CDK Step Functions & IAM assertion tests passed!");
+await runCloudAuthTests();
+console.log("CDK Step Functions, Cognito Auth & IAM assertion tests passed!");

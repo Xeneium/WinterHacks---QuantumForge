@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-import csv
-import io
-import math
 import os
 from pathlib import Path
 import sys
@@ -14,8 +11,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
-from reportlab.lib.pagesizes import landscape, letter
-from reportlab.pdfgen import canvas
 
 ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
@@ -25,6 +20,14 @@ from scripts.seed import build_seed_problem
 from scripts.winter_hall import build_winter_hall_problem
 from seating_core.domain import normalize_problem_guests
 from seating_core.engines import CpSatEngine
+from seating_core.exporters import (
+    build_family_share_card,
+    export_caterer_csv,
+    export_seating_pdf_bytes,
+    export_table_cards_txt,
+    export_usher_csv,
+    recompute_disrupted_venue,
+)
 from seating_core.explainer import explain_all_guests
 from seating_core.generated_models import (
     Assignment,
@@ -641,53 +644,17 @@ def decide_rsvp(req: DecideRepairReq) -> Dict[str, Any]:
 
 
 def _recompute_disrupted_venue() -> List[str]:
-    base_map = STATE.baseline_table_overrides
-    features = {f.id: f for f in STATE.problem.venue.features}
-    impacted: set[str] = set()
-    updated_tables = []
-
-    for t in STATE.problem.venue.tables:
-        base = base_map.get(t.id, {})
-        base_w = base.get("warmthOverride", t.warmthOverride)
-        base_d = base.get("draughtRiskOverride", t.draughtRiskOverride)
-        cur_w = base_w if base_w is not None else 6.2
-        cur_d = bool(base_d) if base_d is not None else False
-        was_changed = False
-
-        for d in STATE.active_disruptions:
-            kind = d.get("kind")
-            feat = features.get(str(d.get("targetId") or ""))
-            if kind == "HEATER_OUT" and feat is not None:
-                dist = math.hypot(t.x - feat.x, t.y - feat.y)
-                if dist <= 3.6:
-                    cur_w = max(2.0, round(cur_w - 3.8, 1))
-                    was_changed = True
-                elif dist <= 5.2:
-                    cur_w = max(2.0, round(cur_w - 3.1, 1))
-                    was_changed = True
-                elif dist <= 7.0:
-                    cur_w = max(2.0, round(cur_w - 1.8, 1))
-                    was_changed = True
-            elif kind == "BARAAT_DOOR_OPEN" and feat is not None:
-                dist = math.hypot(t.x - feat.x, t.y - feat.y)
-                if dist <= 7.8:
-                    cur_d = True
-                    cur_w = min(cur_w, 3.6)
-                    was_changed = True
-
-        if was_changed:
-            impacted.add(t.id)
-            updated_tables.append(t.model_copy(update={"warmthOverride": cur_w, "draughtRiskOverride": cur_d}))
-        else:
-            updated_tables.append(t.model_copy(update={"warmthOverride": base_w, "draughtRiskOverride": base_d}))
-
-    new_venue = STATE.problem.venue.model_copy(update={"tables": updated_tables})
-    STATE.problem = STATE.problem.model_copy(update={"venue": new_venue})
-    STATE.derived_tables = derive_tables(STATE.problem)
-    if STATE.active_plan:
-        violations = validate_plan(STATE.problem, STATE.active_plan, STATE.derived_tables)
-        STATE.active_plan = STATE.active_plan.model_copy(update={"violations": violations})
-    return sorted(impacted)
+    new_problem, derived, new_plan, impacted = recompute_disrupted_venue(
+        STATE.problem,
+        STATE.active_disruptions,
+        STATE.baseline_table_overrides,
+        STATE.active_plan,
+    )
+    STATE.problem = new_problem
+    STATE.derived_tables = derived
+    if new_plan is not None:
+        STATE.active_plan = new_plan
+    return impacted
 
 
 @app.post("/api/disruption")
@@ -796,177 +763,51 @@ def get_family_share_card(party_id: str, lang: str = "en", usePending: bool = Fa
     if not plan:
         raise HTTPException(status_code=400, detail="Generate a seating plan first.")
 
-    # Support previewing newly proposed parties from pending_changes before approval
     problem = STATE.problem
     if usePending and STATE.pending_changes:
         for ch in STATE.pending_changes:
             problem = apply_rsvp_change(problem, ch)
-    derived = derive_tables(problem)
-    table_map = {t.id: t for t in derived}
 
-    party = next((p for p in problem.parties if p.id == party_id), None)
-    if not party:
+    card = build_family_share_card(problem, plan, party_id, lang=lang)
+    if not card:
         raise HTTPException(status_code=404, detail="Party not found.")
-
-    members = [g for g in problem.guests if g.partyId == party_id]
-    seats: List[Dict[str, Any]] = []
-    assigned_tables: List[str] = []
-    needs_step_free = False
-    for g in members:
-        a = plan.assignments.get(g.id)
-        if not a:
-            continue
-        tb = table_map.get(a.tableId)
-        assigned_tables.append(a.tableId)
-        if g.wheelchair or (tb and tb.accessible):
-            needs_step_free = True
-        seats.append(
-            {
-                "name": g.name,
-                "tableId": a.tableId,
-                "tableName": tb.name if tb else a.tableId,
-                "seatNumber": a.seatIndex + 1,
-                "meal": g.meal or "VEG",
-            }
-        )
-
-    unique_tables = sorted(dict.fromkeys(assigned_tables))
-    table_names = [table_map[tid].name if tid in table_map else tid for tid in unique_tables]
-    table_str = ", ".join(table_names) if table_names else "TBD"
-    has_warm = any(table_map[tid].tier == "A" and not table_map[tid].draughtRisk for tid in unique_tables if tid in table_map)
-
-    if lang == "hi":
-        route_note = (
-            f"साइड रैंप (W) से प्रवेश करें → स्टेप-फ्री हरे रास्ते से {table_str} तक पहुँचें।"
-            if needs_step_free
-            else f"मुख्य प्रवेश द्वार से अंदर आकर सीधे {table_str} पर जाएँ।"
-        )
-        comfort_note = "यह टेबल गरम और हवा से सुरक्षित ज़ोन में है।" if has_warm else ""
-        whatsapp_text = (
-            f"नमस्ते {party.name}! {STATE.problem.eventName} में आपका स्वागत है।\n"
-            f"आपकी टेबल: {table_str}\n"
-            f"{route_note}"
-            + (f"\n{comfort_note}" if comfort_note else "")
-            + "\nकृपया अपने नाम के अनुसार सीट संख्या देख लें। जल्द मिलते हैं!"
-        )
-    else:
-        route_note = (
-            f"Enter via Side Ramp (W) → follow the step-free dashed green route directly to {table_str}."
-            if needs_step_free
-            else f"Enter via Main Entrance and proceed straight to {table_str}."
-        )
-        comfort_note = "Assigned in a warm, draught-protected zone." if has_warm else ""
-        whatsapp_text = (
-            f"Namaste {party.name}! Welcome to {STATE.problem.eventName}.\n"
-            f"Your table: {table_str}\n"
-            f"{route_note}"
-            + (f"\n{comfort_note}" if comfort_note else "")
-            + "\nSeats: "
-            + ", ".join(f"{s['name']} (Seat #{s['seatNumber']})" for s in seats)
-            + "\nLooking forward to celebrating with you!"
-        )
-
-    return {
-        "partyId": party.id,
-        "partyName": party.name,
-        "eventName": STATE.problem.eventName,
-        "planVersion": plan.versionNumber,
-        "lang": "hi" if lang == "hi" else "en",
-        "tables": table_names,
-        "seats": seats,
-        "routeNote": route_note,
-        "comfortNote": comfort_note,
-        "whatsappText": whatsapp_text,
-        "privacyScoped": True,
-        "omittedFields": ["otherGuests", "keepApartRules", "medicalFlags", "plannerNotes"],
-    }
+    return card
 
 
 @app.get("/api/exports/caterer.csv", response_class=PlainTextResponse)
-def export_caterer_csv() -> PlainTextResponse:
-    if not STATE.active_plan:
-        return PlainTextResponse("Table,GuestCount,Meals\n")
-    buf = io.StringIO()
-    w = csv.writer(buf)
-    w.writerow(["Table ID", "Table Name", "Guest Count", "VEG", "JAIN", "VEGAN", "NON_VEG", "KIDS"])
-    guests_by_t: Dict[str, List[Guest]] = {}
-    for g in STATE.problem.guests:
-        a = STATE.active_plan.assignments.get(g.id)
-        if a:
-            guests_by_t.setdefault(a.tableId, []).append(g)
-    for t in STATE.derived_tables:
-        gs = guests_by_t.get(t.id, [])
-        meals = {m: sum(1 for g in gs if (g.meal or "VEG") == m) for m in ("VEG", "JAIN", "VEGAN", "NON_VEG", "KIDS")}
-        w.writerow([t.id, t.name, len(gs), meals["VEG"], meals["JAIN"], meals["VEGAN"], meals["NON_VEG"], meals["KIDS"]])
-    return PlainTextResponse(buf.getvalue(), media_type="text/csv", headers={"Content-Disposition": "attachment; filename=caterer-sheet.csv"})
+def export_caterer_csv_route() -> PlainTextResponse:
+    return PlainTextResponse(
+        export_caterer_csv(STATE.problem, STATE.derived_tables, STATE.active_plan),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=caterer-sheet.csv"},
+    )
 
 
 @app.get("/api/exports/usher.csv", response_class=PlainTextResponse)
-def export_usher_csv() -> PlainTextResponse:
-    buf = io.StringIO()
-    w = csv.writer(buf)
-    w.writerow(["Guest Name", "Party", "Table", "Seat #", "Access Notes"])
-    if STATE.active_plan:
-        for g in sorted(STATE.problem.guests, key=lambda x: x.name):
-            a = STATE.active_plan.assignments.get(g.id)
-            notes = []
-            if g.wheelchair:
-                notes.append("Wheelchair (step-free aisle)")
-            if g.coldSensitive:
-                notes.append("Warm zone")
-            w.writerow([g.name, g.partyId, a.tableId if a else "-", (a.seatIndex + 1) if a else "-", "; ".join(notes)])
-    return PlainTextResponse(buf.getvalue(), media_type="text/csv", headers={"Content-Disposition": "attachment; filename=usher-sheet.csv"})
+def export_usher_csv_route() -> PlainTextResponse:
+    return PlainTextResponse(
+        export_usher_csv(STATE.problem, STATE.active_plan),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=usher-sheet.csv"},
+    )
 
 
 @app.get("/api/exports/table-cards.txt", response_class=PlainTextResponse)
-def export_table_cards() -> PlainTextResponse:
-    lines: List[str] = []
-    if STATE.active_plan:
-        guests_by_t: Dict[str, List[Guest]] = {}
-        for g in STATE.problem.guests:
-            a = STATE.active_plan.assignments.get(g.id)
-            if a:
-                guests_by_t.setdefault(a.tableId, []).append(g)
-        for t in STATE.derived_tables:
-            gs = sorted(guests_by_t.get(t.id, []), key=lambda x: STATE.active_plan.assignments[x.id].seatIndex)
-            if not gs:
-                continue
-            lines.append(f"=== {t.name} (Tier {t.tier}, Warmth {t.warmth}/10) ===")
-            for g in gs:
-                s = STATE.active_plan.assignments[g.id].seatIndex + 1
-                lines.append(f"  Seat #{s}: {g.name} [{g.meal}]")
-            lines.append("")
-    return PlainTextResponse("\n".join(lines), media_type="text/plain", headers={"Content-Disposition": "attachment; filename=table-cards.txt"})
+def export_table_cards_route() -> PlainTextResponse:
+    return PlainTextResponse(
+        export_table_cards_txt(STATE.problem, STATE.derived_tables, STATE.active_plan),
+        media_type="text/plain",
+        headers={"Content-Disposition": "attachment; filename=table-cards.txt"},
+    )
 
 
 @app.get("/api/exports/seating-chart.pdf")
-def export_seating_pdf() -> Response:
-    buf = io.BytesIO()
-    c = canvas.Canvas(buf, pagesize=landscape(letter))
-    c.setFont("Helvetica-Bold", 15)
-    c.drawString(36, 570, f"{STATE.problem.eventName} — Seating Chart")
-    c.setFont("Helvetica", 10)
-    y = 545
-    if STATE.active_plan:
-        sb = STATE.active_plan.scoreBreakdown
-        c.drawString(36, y, f"Version v{STATE.active_plan.versionNumber} | Min Norm Warmth: {sb.minNormalizedWarmth} | Gini: {sb.warmthGini} | Slack: {sb.slackRatio}")
-        y -= 24
-        guests_by_t: Dict[str, List[Guest]] = {}
-        for g in STATE.problem.guests:
-            a = STATE.active_plan.assignments.get(g.id)
-            if a:
-                guests_by_t.setdefault(a.tableId, []).append(g)
-        for t in STATE.derived_tables:
-            gs = guests_by_t.get(t.id, [])
-            if y < 55:
-                c.showPage()
-                c.setFont("Helvetica", 10)
-                y = 560
-            names = ", ".join(g.name for g in gs[:6]) + (f" (+{len(gs) - 6})" if len(gs) > 6 else "")
-            c.drawString(36, y, f"{t.id} (Tier {t.tier}, W={t.warmth}): {names}")
-            y -= 15
-    c.save()
-    return Response(content=buf.getvalue(), media_type="application/pdf", headers={"Content-Disposition": "attachment; filename=seating-chart.pdf"})
+def export_seating_pdf_route() -> Response:
+    return Response(
+        content=export_seating_pdf_bytes(STATE.problem, STATE.derived_tables, STATE.active_plan),
+        media_type="application/pdf",
+        headers={"Content-Disposition": "attachment; filename=seating-chart.pdf"},
+    )
 
 
 _WEB_DIST = ROOT / "web" / "dist"

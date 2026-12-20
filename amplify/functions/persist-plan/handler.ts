@@ -2,6 +2,7 @@ import { DynamoDBClient, GetItemCommand, PutItemCommand, UpdateItemCommand } fro
 import { GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import crypto from "node:crypto";
 import { fromItem, toItem } from "../shared/ddb_helpers";
+import { syncPersistedArtifacts } from "../shared/plan_sync";
 import { buildOptimisticVersionCondition } from "../shared/rsvp_batching";
 
 const ddb = new DynamoDBClient({});
@@ -12,6 +13,7 @@ export const handler = async (event: {
   eventId: string;
   s3Bucket: string;
   planKey: string;
+  problemKey?: string;
   source: "SOLVE" | "REPAIR" | "MANUAL";
 }) => {
   const eventTbl = process.env.EVENT_TABLE!;
@@ -39,6 +41,7 @@ export const handler = async (event: {
       TableName: planTbl,
       Item: toItem({
         id: `pv_${crypto.randomUUID()}`,
+        __typename: "PlanVersion",
         eventId: event.eventId,
         versionNumber: nextVer,
         parentVersion: currentVer > 0 ? currentVer : null,
@@ -46,8 +49,10 @@ export const handler = async (event: {
         assignmentsJson: JSON.stringify(planJson.assignments || {}),
         scoreBreakdownJson: JSON.stringify(planJson.scoreBreakdown || {}),
         violationsJson: JSON.stringify(planJson.violations || []),
+        explanationsJson: planJson.explanations ? JSON.stringify(planJson.explanations) : null,
         diffJson: planJson.diff ? JSON.stringify(planJson.diff) : null,
-        planS3Key: event.planKey,
+        planS3Key: `runs/${event.eventId}/latest/plan.json`,
+        ...(evt.owner ? { owner: String(evt.owner) } : {}),
         createdAt: now,
         updatedAt: now,
       }),
@@ -69,6 +74,19 @@ export const handler = async (event: {
       },
     })
   );
+
+  await syncPersistedArtifacts({
+    ddb,
+    s3,
+    eventId: event.eventId,
+    s3Bucket: event.s3Bucket,
+    planKey: event.planKey,
+    planJson,
+    problemKey: event.problemKey,
+    source: event.source,
+    owner: evt.owner ? String(evt.owner) : null,
+    now,
+  });
 
   await ddb.send(
     new UpdateItemCommand({

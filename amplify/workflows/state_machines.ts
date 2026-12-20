@@ -22,6 +22,9 @@ export class ShaadiWorkflowsConstruct extends Construct {
   public readonly solveStateMachine: sfn.StateMachine;
   public readonly repairStateMachine: sfn.StateMachine;
   public readonly pythonFunctions: lambda.DockerImageFunction[];
+  public readonly exportPlanPyFn: lambda.DockerImageFunction;
+  public readonly seedProblemPyFn: lambda.DockerImageFunction;
+  public readonly repairViolationsPyFn: lambda.DockerImageFunction;
 
   constructor(scope: Construct, id: string, props: ShaadiWorkflowsProps) {
     super(scope, id);
@@ -91,6 +94,28 @@ export class ShaadiWorkflowsConstruct extends Construct {
       60
     );
 
+    this.exportPlanPyFn = makePythonFn(
+      "ExportPlanPyFn",
+      "seating_core.lambda_handlers.export_plan_handler",
+      2048,
+      30
+    );
+    props.artifactsBucket.grantReadWrite(this.exportPlanPyFn, "exports/*");
+
+    this.seedProblemPyFn = makePythonFn(
+      "SeedProblemPyFn",
+      "seating_core.lambda_handlers.seed_problem_handler",
+      1024,
+      30
+    );
+
+    this.repairViolationsPyFn = makePythonFn(
+      "RepairViolationsPyFn",
+      "seating_core.lambda_handlers.repair_violations_handler",
+      6144,
+      60
+    );
+
     this.pythonFunctions = [
       validateEventFn,
       buildProblemFn,
@@ -99,6 +124,9 @@ export class ShaadiWorkflowsConstruct extends Construct {
       diagnoseFn,
       applyRelaxFn,
       repairStepFn,
+      this.exportPlanPyFn,
+      this.seedProblemPyFn,
+      this.repairViolationsPyFn,
     ];
 
     const lambdaRetry: sfn.RetryProps = {
@@ -237,6 +265,7 @@ export class ShaadiWorkflowsConstruct extends Construct {
           eventId: sfn.JsonPath.stringAt("$.eventId"),
           s3Bucket: sfn.JsonPath.stringAt("$.picked.s3Bucket"),
           planKey: sfn.JsonPath.stringAt("$.picked.planKey"),
+          problemKey: sfn.JsonPath.stringAt("$.built.problemKey"),
           source: "SOLVE",
         }),
         payloadResponseOnly: true,
@@ -422,6 +451,7 @@ export class ShaadiWorkflowsConstruct extends Construct {
           eventId: sfn.JsonPath.stringAt("$.eventId"),
           s3Bucket: sfn.JsonPath.stringAt("$.stepResult.s3Bucket"),
           planKey: sfn.JsonPath.stringAt("$.stepResult.planKey"),
+          problemKey: sfn.JsonPath.stringAt("$.stepResult.problemKey"),
           source: "REPAIR",
         }),
         payloadResponseOnly: true,

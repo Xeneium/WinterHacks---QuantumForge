@@ -1,4 +1,4 @@
-import { AttributeValue } from "@aws-sdk/client-dynamodb";
+import type { AttributeValue } from "@aws-sdk/client-dynamodb";
 
 export function toAttr(val: unknown): AttributeValue {
   if (val === null || val === undefined) return { NULL: true };

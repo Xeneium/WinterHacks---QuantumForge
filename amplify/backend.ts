@@ -10,11 +10,14 @@ import { auth } from "./auth/resource";
 import { data } from "./data/resource";
 import { approveRepairFn } from "./functions/approve-repair/resource";
 import { chooseRelaxationFn } from "./functions/choose-relaxation/resource";
+import { exportPlanFn } from "./functions/export-plan/resource";
 import { loadBaseAndApplyFn } from "./functions/load-base-and-apply/resource";
 import { markRunFailedFn } from "./functions/mark-run-failed/resource";
 import { parseRulesFn } from "./functions/parse-rules/resource";
 import { persistPlanFn } from "./functions/persist-plan/resource";
+import { rebalanceDisruptionFn } from "./functions/rebalance-disruption/resource";
 import { recordProgressFn } from "./functions/record-progress/resource";
+import { seedDemoFn } from "./functions/seed-demo/resource";
 import { startSolveFn } from "./functions/start-solve/resource";
 import { stepTokenBridgeFn } from "./functions/step-token-bridge/resource";
 import { submitRsvpFn } from "./functions/submit-rsvp/resource";
@@ -35,6 +38,9 @@ const backend = defineBackend({
   chooseRelaxationFn,
   validatePlanFn,
   parseRulesFn,
+  exportPlanFn,
+  seedDemoFn,
+  rebalanceDisruptionFn,
   recordProgressFn,
   persistPlanFn,
   markRunFailedFn,
@@ -79,6 +85,9 @@ const glueLambdas = [
   backend.approveRepairFn.resources.lambda as lambda.Function,
   backend.chooseRelaxationFn.resources.lambda as lambda.Function,
   backend.validatePlanFn.resources.lambda as lambda.Function,
+  backend.exportPlanFn.resources.lambda as lambda.Function,
+  backend.seedDemoFn.resources.lambda as lambda.Function,
+  backend.rebalanceDisruptionFn.resources.lambda as lambda.Function,
   backend.recordProgressFn.resources.lambda as lambda.Function,
   backend.persistPlanFn.resources.lambda as lambda.Function,
   backend.markRunFailedFn.resources.lambda as lambda.Function,
@@ -139,13 +148,45 @@ const validateL = backend.validatePlanFn.resources.lambda as lambda.Function;
 const pickBestPyFn = workflows.pythonFunctions[3];
 validateL.addEnvironment("PICK_BEST_LAMBDA_ARN", pickBestPyFn.functionArn);
 bucket.grantReadWrite(validateL, "runs/*");
+tables.Event.grantReadWriteData(validateL);
+tables.PlanVersion.grantReadWriteData(validateL);
 pickBestPyFn.grantInvoke(validateL);
+
+const exportL = backend.exportPlanFn.resources.lambda as lambda.Function;
+exportL.addEnvironment("EXPORT_PLAN_LAMBDA_ARN", workflows.exportPlanPyFn.functionArn);
+tables.Event.grantReadData(exportL);
+workflows.exportPlanPyFn.grantInvoke(exportL);
+
+const seedL = backend.seedDemoFn.resources.lambda as lambda.Function;
+seedL.addEnvironment("SEED_PROBLEM_LAMBDA_ARN", workflows.seedProblemPyFn.functionArn);
+tables.Event.grantReadWriteData(seedL);
+tables.Venue.grantReadWriteData(seedL);
+tables.Party.grantReadWriteData(seedL);
+tables.Guest.grantReadWriteData(seedL);
+tables.RuleSet.grantReadWriteData(seedL);
+tables.PlanVersion.grantReadWriteData(seedL);
+tables.RsvpChange.grantReadWriteData(seedL);
+workflows.seedProblemPyFn.grantInvoke(seedL);
+
+const rebalanceL = backend.rebalanceDisruptionFn.resources.lambda as lambda.Function;
+rebalanceL.addEnvironment("REPAIR_VIOLATIONS_LAMBDA_ARN", workflows.repairViolationsPyFn.functionArn);
+tables.Event.grantReadWriteData(rebalanceL);
+tables.Venue.grantReadData(rebalanceL);
+tables.Party.grantReadWriteData(rebalanceL);
+tables.Guest.grantReadWriteData(rebalanceL);
+tables.RuleSet.grantReadData(rebalanceL);
+tables.PlanVersion.grantReadWriteData(rebalanceL);
+bucket.grantReadWrite(rebalanceL, "runs/*");
+workflows.repairViolationsPyFn.grantInvoke(rebalanceL);
 
 tables.SolveRun.grantReadWriteData(backend.recordProgressFn.resources.lambda);
 tables.Event.grantReadWriteData(backend.persistPlanFn.resources.lambda);
 tables.PlanVersion.grantReadWriteData(backend.persistPlanFn.resources.lambda);
 tables.SolveRun.grantReadWriteData(backend.persistPlanFn.resources.lambda);
-bucket.grantRead(backend.persistPlanFn.resources.lambda, "runs/*");
+tables.RsvpChange.grantReadWriteData(backend.persistPlanFn.resources.lambda);
+tables.Party.grantReadWriteData(backend.persistPlanFn.resources.lambda);
+tables.Guest.grantReadWriteData(backend.persistPlanFn.resources.lambda);
+bucket.grantReadWrite(backend.persistPlanFn.resources.lambda, "runs/*");
 
 tables.SolveRun.grantReadWriteData(backend.markRunFailedFn.resources.lambda);
 tables.Event.grantReadWriteData(backend.markRunFailedFn.resources.lambda);
@@ -194,16 +235,69 @@ const solverTimeoutAlarm = new cloudwatch.Alarm(orchStack, "SolverTimeoutAlarm",
   evaluationPeriods: 1,
 });
 
+const eventLockHeldAlarm = new cloudwatch.Alarm(orchStack, "EventLockHeldAlarm", {
+  alarmName: "shaadi-event-lock-held",
+  metric: workflows.solveStateMachine.metricTime({
+    period: Duration.minutes(5),
+    statistic: "Maximum",
+  }),
+  threshold: 180000,
+  evaluationPeriods: 1,
+});
+
+const dashboard = new cloudwatch.Dashboard(orchStack, "ShaadiSeatingDashboard", {
+  dashboardName: "Baithak-Shaadi-Seating-Ops",
+});
+dashboard.addWidgets(
+  new cloudwatch.GraphWidget({
+    title: "Step Functions Executions (Solve & Repair)",
+    left: [
+      workflows.solveStateMachine.metricSucceeded({ period: Duration.minutes(5) }),
+      workflows.solveStateMachine.metricFailed({ period: Duration.minutes(5) }),
+      workflows.repairStateMachine.metricSucceeded({ period: Duration.minutes(5) }),
+      workflows.repairStateMachine.metricFailed({ period: Duration.minutes(5) }),
+    ],
+  }),
+  new cloudwatch.GraphWidget({
+    title: "Solver Duration & Execution Latency",
+    left: [
+      new cloudwatch.Metric({
+        namespace: "ShaadiSeatingSolver",
+        metricName: "SolverWallTimeSeconds",
+        statistic: "p95",
+        period: Duration.minutes(5),
+      }),
+    ],
+    right: [
+      workflows.solveStateMachine.metricTime({ period: Duration.minutes(5), statistic: "p95" }),
+      workflows.repairStateMachine.metricTime({ period: Duration.minutes(5), statistic: "p95" }),
+    ],
+  }),
+  new cloudwatch.GraphWidget({
+    title: "OR-Tools Conflicts & Repair Escalation",
+    left: [
+      new cloudwatch.Metric({
+        namespace: "ShaadiSeatingSolver",
+        metricName: "SolverHardConflicts",
+        statistic: "Sum",
+        period: Duration.minutes(5),
+      }),
+    ],
+  })
+);
+
 backend.addOutput({
   custom: {
     region,
     solveStateMachineArn: workflows.solveStateMachine.stateMachineArn,
     repairStateMachineArn: workflows.repairStateMachine.stateMachineArn,
     artifactsBucketName: bucket.bucketName,
+    dashboardName: dashboard.dashboardName,
     alarms: [
       solveFailAlarm.alarmName,
       repairFailAlarm.alarmName,
       solverTimeoutAlarm.alarmName,
+      eventLockHeldAlarm.alarmName,
     ],
   },
 });
