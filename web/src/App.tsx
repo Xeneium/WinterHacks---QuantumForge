@@ -22,6 +22,12 @@ export function App() {
   const [screen, setScreen] = useState<Screen>(isInitial3d ? "3d" : "overview");
   const [selectedTableId, setSelectedTableId] = useState<string | null>("T17");
   const [lang, setLang] = useState<Lang>("en");
+  const [progress, setProgress] = useState<import("./amplifyClient").RunProgress | null>(null);
+  useEffect(() => {
+    const update = (e: Event) => setProgress((e as CustomEvent).detail);
+    window.addEventListener("baithak-run", update);
+    return () => window.removeEventListener("baithak-run", update);
+  }, []);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [profileInput, setProfileInput] = useState("balanced");
@@ -93,6 +99,7 @@ export function App() {
   }, [appState?.problem?.eventId, refresh]);
 
   const runAction = async (fn: () => Promise<FullAppState>): Promise<void> => {
+    setProgress(null);
     setBusy(true);
     setErrorMsg(null);
     try {
@@ -201,6 +208,12 @@ export function App() {
         setUserEmail(null);
       }}
     >
+      {appState.activePlan?.precomputedBaseline && (
+        <div className="mb-3 text-sm font-semibold">Demo data · Precomputed baseline · {Object.keys(appState.activePlan.assignments).length} guests</div>
+      )}
+      {progress && <div role="status" className="mb-3 rounded-xl bg-slate-900 px-4 py-3 text-white">
+        {progress.status} · {progress.seconds}s · {progress.detail} <small>{progress.runId}</small>
+      </div>}
       {errorMsg && (
         <div role="alert" className="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
           {errorMsg}

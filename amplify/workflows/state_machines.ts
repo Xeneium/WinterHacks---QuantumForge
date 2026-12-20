@@ -1,3 +1,5 @@
+import * as events from "aws-cdk-lib/aws-events";
+import * as targets from "aws-cdk-lib/aws-events-targets";
 import { Duration, RemovalPolicy } from "aws-cdk-lib";
 import { Platform } from "aws-cdk-lib/aws-ecr-assets";
 import * as lambda from "aws-cdk-lib/aws-lambda";
@@ -44,6 +46,7 @@ export class ShaadiWorkflowsConstruct extends Construct {
         timeout: Duration.seconds(timeoutSeconds),
         tracing: lambda.Tracing.ACTIVE,
         environment: {
+          CLOUD_CP_SAT_LIMIT: "15",
           ARTIFACTS_BUCKET: props.artifactsBucket.bucketName,
         },
       });
@@ -91,7 +94,7 @@ export class ShaadiWorkflowsConstruct extends Construct {
       "RepairStepPyFn",
       "seating_core.lambda_handlers.repair_step_handler",
       6144,
-      60
+      90
     );
 
     this.exportPlanPyFn = makePythonFn(
@@ -217,6 +220,7 @@ export class ShaadiWorkflowsConstruct extends Construct {
     const solveSingleProfile = new tasks.LambdaInvoke(this, "SolveSingleProfile", {
       lambdaFunction: solveStrategyFn,
       payload: sfn.TaskInput.fromObject({
+        timeBudgetSeconds: 15,
         s3Bucket: sfn.JsonPath.stringAt("$.s3Bucket"),
         problemKey: sfn.JsonPath.stringAt("$.problemKey"),
         runId: sfn.JsonPath.stringAt("$.runId"),
@@ -583,6 +587,17 @@ export class ShaadiWorkflowsConstruct extends Construct {
         includeExecutionData: false,
       },
       removalPolicy: RemovalPolicy.DESTROY,
+    });
+    // Execution-level timeouts and runtime errors bypass task catches.
+    new events.Rule(this, "TerminalWorkflowErrors", {
+      eventPattern: {
+        source: ["aws.states"], detailType: ["Step Functions Execution Status Change"],
+        detail: {
+          stateMachineArn: [this.solveStateMachine.stateMachineArn, this.repairStateMachine.stateMachineArn],
+          status: ["FAILED", "ABORTED", "TIMED_OUT"],
+        },
+      },
+      targets: [new targets.LambdaFunction(props.markRunFailedFn)],
     });
   }
 }

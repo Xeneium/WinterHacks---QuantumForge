@@ -134,6 +134,13 @@ for (const pol of policies) {
   }
 }
 
+template.hasResourceProperties("AWS::Events::Rule", {
+  EventPattern: { detail: { status: ["FAILED", "ABORTED", "TIMED_OUT"] } },
+});
+template.hasResourceProperties("AWS::Lambda::Function", {
+  MemorySize: 6144, Timeout: 90, Environment: { Variables: { CLOUD_CP_SAT_LIMIT: "15" } },
+});
+assert.ok(JSON.stringify(smResources).includes("timeBudgetSeconds"));
 // Ensure no unused Match import warning
 assert.ok(Match);
 await runCloudAuthTests();

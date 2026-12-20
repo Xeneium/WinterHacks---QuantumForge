@@ -26,6 +26,7 @@ async function batchPutItems(tableName: string, items: Record<string, unknown>[]
         await new Promise((r) => setTimeout(r, 50 * attempts));
       }
     }
+    if (pending.length) throw new Error("Demo seed incomplete: DynamoDB writes still pending");
   }
 }
 
@@ -106,7 +107,7 @@ export const handler: Schema["seedDemoEvent"]["functionHandler"] = async (event)
         id: eventId,
         __typename: "Event",
         name: eventName,
-        activeVersion: 0,
+        activeVersion: 1,
         activeRunId: "",
         lastRsvpWindowAt: 0,
         ...(owner ? { owner } : {}),
@@ -181,6 +182,8 @@ export const handler: Schema["seedDemoEvent"]["functionHandler"] = async (event)
     lowMobility: Boolean(g.lowMobility),
     infant: Boolean(g.infant),
     coldSensitive: Boolean(g.coldSensitive),
+    prefersWarm: Boolean(g.prefersWarm),
+    needsConfirmedByOrganizer: Boolean(g.needsConfirmedByOrganizer),
     needsRestroomAccess: Boolean(g.needsRestroomAccess),
     isParent: Boolean(g.isParent),
     meal: String(g.meal || "VEG"),
@@ -192,6 +195,20 @@ export const handler: Schema["seedDemoEvent"]["functionHandler"] = async (event)
 
   await batchPutItems(partyTbl, partyRows);
   await batchPutItems(guestTbl, guestRows);
+  const plan = seeded.baseline;
+  await ddb.send(new PutItemCommand({
+    TableName: planTbl,
+    Item: toItem({
+      id: eventId + "__baseline", __typename: "PlanVersion", eventId,
+      versionNumber: 1, source: "SOLVE", owner, planS3Key: seeded.planKey,
+      assignmentsJson: JSON.stringify(plan.assignments),
+      violationsJson: JSON.stringify(plan.violations),
+      scoreBreakdownJson: JSON.stringify({ ...plan.scoreBreakdown, baseline: true,
+        status: plan.status, wallTimeSeconds: plan.wallTimeSeconds,
+        warmRequestsUnmet: plan.warmRequestsUnmet, warmRequestLowerBound: plan.warmRequestLowerBound }),
+      createdAt: now, updatedAt: now,
+    }),
+  }));
 
   return {
     eventId,

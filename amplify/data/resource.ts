@@ -76,6 +76,8 @@ const schema = a.schema({
       walker: a.boolean().default(false),
       lowMobility: a.boolean().default(false),
       infant: a.boolean().default(false),
+      prefersWarm: a.boolean().default(false),
+      needsConfirmedByOrganizer: a.boolean().default(false),
       coldSensitive: a.boolean().default(false),
       needsRestroomAccess: a.boolean().default(false),
       isParent: a.boolean().default(false),

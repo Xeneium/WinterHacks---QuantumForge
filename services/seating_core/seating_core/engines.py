@@ -3,6 +3,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections import defaultdict
 import math
+import os
 import random
 import time
 from typing import Dict, List, Optional, Set, Tuple
@@ -217,7 +218,7 @@ class CpSatEngine(SolverEngine):
         hops = compute_table_hop_distances(tables)
         units, guest_to_unit, _ = build_solver_units(prob, tables)
 
-        budget = min(30.0, float(time_budget_s if time_budget_s is not None else (prob.timeBudgetSeconds or 30.0)))
+        budget = min(30.0, float(os.getenv("CLOUD_CP_SAT_LIMIT", "30")), float(time_budget_s if time_budget_s is not None else (prob.timeBudgetSeconds or 30.0)))
         open_tables = [t for t in tables if not t.closed]
         table_idx = {t.id: idx for idx, t in enumerate(tables)}
         open_t_indices = [idx for idx, t in enumerate(tables) if not t.closed]

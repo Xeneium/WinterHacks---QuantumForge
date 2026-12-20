@@ -136,3 +136,58 @@ def test_seed_export_and_disruption_lambda_handlers(tmp_path, monkeypatch, capsy
     assert "ShaadiSeatingSolver" in logs
     assert "Guest 001" not in logs
     assert "Family 001" not in logs
+
+def test_precomputed_seed_no_solve(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCAL_S3_DIR", str(tmp_path))
+    def unexpected_solve(*args, **kwargs):
+        raise AssertionError("Seeding must not solve")
+
+    monkeypatch.setattr(CpSatEngine, "solve", unexpected_solve)
+    result = seed_problem_handler({"s3Bucket": "test"})
+    plan = json.loads((tmp_path / "test" / result["planKey"]).read_text())
+    assert plan == result["baseline"]
+    assert len(plan["assignments"]) == len(result["problem"]["guests"]) == 400
+    assert not plan["violations"]
+
+
+def test_seeded_cloud_changes(tmp_path, monkeypatch):
+    from seating_core.lambda_handlers import repair_step_handler
+    from seating_core.validator import validate_plan
+
+    monkeypatch.setenv("LOCAL_S3_DIR", str(tmp_path))
+    monkeypatch.setenv("CLOUD_CP_SAT_LIMIT", "15")
+    seed = seed_problem_handler({"s3Bucket": "test"})
+    problem_key, base_key = seed["problemKey"], seed["planKey"]
+    root = tmp_path / "test"
+    changes = [
+        dict(changeId="late", changeType="ADD_PARTY",
+             newParty={"id": "late", "name": "Late family", "side": "both", "closeness": 1, "keepTogether": True},
+             newGuests=[dict(id=f"late{i}", name=f"Guest {i}", partyId="late", age=35) for i in range(4)]),
+        dict(changeId="cancel", changeType="CANCEL_PARTY", partyId="late"),
+    ]
+    for change in changes:
+        for level in range(4):
+            result = repair_step_handler(dict(s3Bucket="test", runId=change["changeId"],
+                preChangeProblemKey=problem_key, basePlanKey=base_key,
+                changes=[change], levelIndex=level))
+            if result["valid"]:
+                break
+        assert result["valid"]
+        diff = result["diff"]
+        print(change["changeId"], diff["addedGuestCount"], diff["movedGuestCount"], diff["removedGuestCount"])
+        assert (diff["addedGuestCount"], diff["removedGuestCount"]) == ((4, 0) if change["changeId"] == "late" else (0, 4))
+        problem_key, base_key = result["problemKey"], result["planKey"]
+        plan = SeatingPlan.model_validate_json((root / base_key).read_bytes())
+        problem = SeatingProblem.model_validate_json((root / problem_key).read_bytes())
+        assert not [v for v in validate_plan(problem, plan) if v.severity == "HARD"]
+
+    (root / seed["planKey"]).write_bytes((root / base_key).read_bytes())
+    next(t for t in problem.venue.tables if t.id == "T03").closed = True
+    (root / "closure.json").write_text(json.dumps(dict(problem.model_dump(), activeVersion=3)))
+    built = build_problem_handler(dict(s3Bucket="test", rawProblemKey="closure.json", runId="close"))
+    assert built["profiles"] == ["closure"]
+    candidate = solve_strategy_handler(dict(built, profile="closure"))
+    assert pick_best_handler(dict(built, candidates=[candidate]))["feasible"]
+    revised = SeatingPlan.model_validate_json((root / candidate["planKey"]).read_bytes())
+    print("T03", revised.status, revised.diff["movedGuestCount"])
+    assert all(a.tableId != "T03" for a in revised.assignments.values())

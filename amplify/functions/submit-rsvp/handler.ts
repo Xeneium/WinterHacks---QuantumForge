@@ -1,3 +1,4 @@
+import { handler as failRun } from "../mark-run-failed/handler";
 import { DynamoDBClient, GetItemCommand, PutItemCommand, ScanCommand, UpdateItemCommand } from "@aws-sdk/client-dynamodb";
 import { SFNClient, StartExecutionCommand } from "@aws-sdk/client-sfn";
 import crypto from "node:crypto";
@@ -105,45 +106,58 @@ export const handler: Schema["submitRsvpChange"]["functionHandler"] = async (eve
     throw err;
   }
 
-  // Gather all QUEUED changes in this batch
-  const queued = await ddb.send(
-    new ScanCommand({
-      TableName: rsvpTbl,
-      FilterExpression: "eventId = :eid AND #st = :q",
-      ExpressionAttributeNames: { "#st": "status" },
-      ExpressionAttributeValues: { ":eid": { S: eventId }, ":q": { S: "QUEUED" } },
-    })
-  );
-  const changeIds = (queued.Items || []).map((it) => String(fromItem(it).id));
-  if (!changeIds.includes(changeId)) changeIds.push(changeId);
+  let executionArn = "";
+  try {
+    await ddb.send(
+      new PutItemCommand({
+        TableName: runTbl,
+        Item: toItem({
+          id: runId,
+          eventId,
+          runType: "REPAIR",
+          status: "RUNNING",
+          stage: "REPAIR_LADDER",
+          __typename: "SolveRun",
+          owner: evt.owner,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        }),
+      })
+    );
 
-  const exec = await sfn.send(
-    new StartExecutionCommand({
-      stateMachineArn: smArn,
-      name: runId,
-      input: JSON.stringify({ runId, eventId, changeIds, approvalThreshold: 4 }),
-    })
-  );
+    // Gather all QUEUED changes in this batch
+    const queued = await ddb.send(
+      new ScanCommand({
+        TableName: rsvpTbl,
+        FilterExpression: "eventId = :eid AND #st = :q",
+        ExpressionAttributeNames: { "#st": "status" },
+        ExpressionAttributeValues: { ":eid": { S: eventId }, ":q": { S: "QUEUED" } },
+      })
+    );
+    const changeIds = (queued.Items || []).map((it) => String(fromItem(it).id));
+    if (!changeIds.includes(changeId)) changeIds.push(changeId);
 
-  await ddb.send(
-    new PutItemCommand({
-      TableName: runTbl,
-      Item: toItem({
-        id: runId,
-        eventId,
-        runType: "REPAIR",
-        status: "RUNNING",
-        stage: "REPAIR_LADDER",
-        executionArn: exec.executionArn || "",
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      }),
-    })
-  );
+    const exec = await sfn.send(
+      new StartExecutionCommand({
+        stateMachineArn: smArn,
+        name: runId,
+        input: JSON.stringify({ runId, eventId, changeIds, approvalThreshold: 4 }),
+      })
+    );
 
+    executionArn = exec.executionArn || "";
+  } catch (error) {
+    await failRun({ runId, eventId, errors: [String(error)] });
+    throw error;
+  }
+  await ddb.send(new UpdateItemCommand({
+    TableName: runTbl, Key: { id: { S: runId } },
+    UpdateExpression: "SET executionArn = :arn",
+    ExpressionAttributeValues: { ":arn": { S: executionArn } },
+  }));
   return {
     runId,
-    executionArn: exec.executionArn || "",
+    executionArn,
     status: "RUNNING",
     batched: false,
   };

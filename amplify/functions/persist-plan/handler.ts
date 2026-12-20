@@ -47,7 +47,7 @@ export const handler = async (event: {
         parentVersion: currentVer > 0 ? currentVer : null,
         source: event.source,
         assignmentsJson: JSON.stringify(planJson.assignments || {}),
-        scoreBreakdownJson: JSON.stringify(planJson.scoreBreakdown || {}),
+        scoreBreakdownJson: JSON.stringify({ ...planJson.scoreBreakdown, status: planJson.status, wallTimeSeconds: planJson.wallTimeSeconds, warmRequestsUnmet: planJson.warmRequestsUnmet, warmRequestLowerBound: planJson.warmRequestLowerBound }),
         violationsJson: JSON.stringify(planJson.violations || []),
         explanationsJson: planJson.explanations ? JSON.stringify(planJson.explanations) : null,
         diffJson: planJson.diff ? JSON.stringify(planJson.diff) : null,

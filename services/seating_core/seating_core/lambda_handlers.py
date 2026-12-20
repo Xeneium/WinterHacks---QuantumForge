@@ -17,7 +17,7 @@ from .exporters import (
 )
 from .generated_models import RsvpChange, SeatingPlan, SeatingProblem
 from .geometry import derive_tables
-from .repair import apply_rsvp_change, repair, repair_violations
+from .repair import apply_rsvp_change, repair, repair_table_closure, repair_violations
 from .validator import validate_plan
 
 
@@ -124,6 +124,12 @@ def build_problem_handler(event: Dict[str, Any], _ctx: Any = None) -> Dict[str, 
     run_id = event["runId"]
     raw = _read_json(bucket, event["rawProblemKey"])
     problem = normalize_problem_guests(SeatingProblem(**raw))
+    profiles = event.get("profiles") or ["comfort_first", "family_cohesion_first", "balanced"]
+    closed = {t.id for t in problem.venue.tables if t.closed}
+    if closed and raw.get("activeVersion"):
+        base = SeatingPlan(**_read_json(bucket, f"runs/{problem.eventId}/latest/plan.json"))
+        if any(a.tableId in closed for a in base.assignments.values()):
+            profiles = ["closure"]
     dumped = problem.model_dump()
     out_key = f"runs/{problem.eventId}/{run_id}/problem.json"
     _write_json(bucket, out_key, dumped)
@@ -134,7 +140,7 @@ def build_problem_handler(event: Dict[str, Any], _ctx: Any = None) -> Dict[str, 
         "problemKey": out_key,
         "eventId": problem.eventId,
         "runId": run_id,
-        "profiles": event.get("profiles") or ["comfort_first", "family_cohesion_first", "balanced"],
+        "profiles": profiles,
     }
 
 
@@ -145,10 +151,15 @@ def solve_strategy_handler(event: Dict[str, Any], _ctx: Any = None) -> Dict[str,
     profile = event.get("profile", "balanced")
 
     raw = _read_json(bucket, problem_key)
-    problem = SeatingProblem(**raw).model_copy(update={"weightProfile": profile})
-    plan = CpSatEngine().solve(problem, time_budget_s=float(event.get("timeBudgetSeconds", 25.0)))
+    problem = SeatingProblem(**raw)
+    if profile == "closure":
+        base = SeatingPlan(**_read_json(bucket, f"runs/{problem.eventId}/latest/plan.json"))
+        plan = repair_table_closure(problem, base)
+    else:
+        problem = problem.model_copy(update={"weightProfile": profile})
+        plan = CpSatEngine().solve(problem, time_budget_s=min(15.0, float(event.get("timeBudgetSeconds", 15.0))))
 
-    if plan.status == "UNKNOWN":
+    if profile != "closure" and plan.status == "UNKNOWN":
         plan = LocalSearchEngine().solve(problem)
 
     out_key = f"runs/{problem.eventId}/{run_id}/plan_{profile}.json"
@@ -423,8 +434,16 @@ def seed_problem_handler(event: Dict[str, Any], _ctx: Any = None) -> Dict[str, A
     problem = build_winter_hall_problem(event_id=event_id, event_name=event_name)
     dumped = problem.model_dump()
     out_key = f"runs/{event_id}/latest/problem.json"
+    plan = SeatingPlan.model_validate_json(Path(__file__).with_name("winter_baseline.json").read_bytes())
+    if set(plan.assignments) != {g.id for g in problem.guests} or any(
+        v.severity == "HARD" for v in validate_plan(problem, plan, derive_tables(problem))
+    ):
+        raise ValueError("Precomputed baseline does not match this venue and guest list")
+    plan_key = f"runs/{event_id}/latest/plan.json"
     _write_json(bucket, out_key, dumped)
-    return {"s3Bucket": bucket, "problemKey": out_key, "problem": dumped}
+    _write_json(bucket, plan_key, plan.model_dump())
+    return {"s3Bucket": bucket, "problemKey": out_key, "problem": dumped,
+            "planKey": plan_key, "baseline": plan.model_dump()}
 
 
 def repair_violations_handler(event: Dict[str, Any], _ctx: Any = None) -> Dict[str, Any]:

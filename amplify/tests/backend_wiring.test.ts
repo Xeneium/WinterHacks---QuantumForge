@@ -1,3 +1,5 @@
+import { DynamoDBClient, GetItemCommand } from "@aws-sdk/client-dynamodb";
+import { handler as markFailed } from "../functions/mark-run-failed/handler.ts";
 import assert from "node:assert/strict";
 import { buildEventLockCondition, buildOptimisticVersionCondition, computeRsvpWindowBucket } from "../functions/shared/rsvp_batching.ts";
 import { deterministicParseRuleText } from "../functions/shared/rule_parser.ts";
@@ -47,5 +49,27 @@ assert.equal(parsed.keepApart[0].minTableDistance, 2);
 assert.equal(parsed.comfortRequests.length, 1);
 assert.equal(parsed.comfortRequests[0].nearHeater, true);
 assert.equal(parsed.comfortRequests[0].awayFromDoor, true);
+
+// Exercise both the task Catch and execution timeout fallback without AWS access.
+const writes: any[] = [];
+const originalSend = DynamoDBClient.prototype.send;
+try {
+  DynamoDBClient.prototype.send = (async (cmd: any) => {
+    if (cmd instanceof GetItemCommand) return { Item: { eventId: { S: "event-a" }, status: { S: "RUNNING" } } };
+    writes.push(cmd.input);
+    return {};
+  }) as typeof originalSend;
+  await markFailed({ runId: "run-a", eventId: "event-a", error: { Error: "Lambda.Timeout" } });
+  await markFailed({ detail: { name: "run-b", status: "TIMED_OUT" } });
+  assert.equal(writes.length, 4);
+  for (const i of [0, 2]) {
+    assert.equal(writes[i].ExpressionAttributeValues[":status"].S, "FAILED");
+    assert.match(writes[i].ExpressionAttributeValues[":msg"].S, i ? /TIMED_OUT/ : /Lambda.Timeout/);
+    assert.equal(writes[i+1].ConditionExpression, "activeRunId = :rid");
+    assert.equal(writes[i+1].ExpressionAttributeValues[":rid"].S, writes[i].Key.id.S);
+  }
+} finally {
+  DynamoDBClient.prototype.send = originalSend;
+}
 
 console.log("Phase 3 Amplify backend glue & security unit tests passed!");

@@ -8,6 +8,13 @@ import {
 import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { fromItem, toItem } from "./ddb_helpers.ts";
 
+// Bound concurrent writes so large repairs do not serialize hundreds of network trips.
+async function writeRows<T>(rows: T[], write: (row: T) => Promise<void>) {
+  for (let i = 0; i < rows.length; i += 12) {
+    await Promise.all(rows.slice(i, i + 12).map(write));
+  }
+}
+
 export async function syncPersistedArtifacts(params: {
   ddb: DynamoDBClient;
   s3: S3Client;
@@ -102,7 +109,7 @@ export async function syncPersistedArtifacts(params: {
         await ddb.send(new DeleteItemCommand({ TableName: partyTbl, Key: { id: { S: ddbId } } }));
       }
     }
-    for (const p of probJson.parties) {
+    await writeRows(probJson.parties, async (p) => {
       const code = String(p.id);
       const ddbId = byCode.get(code) || `${eventId}__${code}`;
       await ddb.send(
@@ -124,7 +131,7 @@ export async function syncPersistedArtifacts(params: {
           }),
         })
       );
-    }
+    });
   }
 
   if (guestTbl && Array.isArray(probJson.guests)) {
@@ -139,7 +146,7 @@ export async function syncPersistedArtifacts(params: {
         await ddb.send(new DeleteItemCommand({ TableName: guestTbl, Key: { id: { S: ddbId } } }));
       }
     }
-    for (const g of probJson.guests) {
+    await writeRows(probJson.guests, async (g) => {
       const code = String(g.id);
       const ddbId = byCode.get(code) || `${eventId}__${code}`;
       await ddb.send(
@@ -158,6 +165,8 @@ export async function syncPersistedArtifacts(params: {
             lowMobility: Boolean(g.lowMobility),
             infant: Boolean(g.infant),
             coldSensitive: Boolean(g.coldSensitive),
+            prefersWarm: Boolean(g.prefersWarm),
+            needsConfirmedByOrganizer: Boolean(g.needsConfirmedByOrganizer),
             needsRestroomAccess: Boolean(g.needsRestroomAccess),
             isParent: Boolean(g.isParent),
             meal: String(g.meal || "VEG"),
@@ -168,7 +177,7 @@ export async function syncPersistedArtifacts(params: {
           }),
         })
       );
-    }
+    });
   }
 }
 

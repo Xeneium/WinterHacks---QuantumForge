@@ -134,3 +134,69 @@ Standard AWS Amplify Hosting build containers do **not** run a privileged Docker
 - **`Could not find amplify_outputs.json`:** Ensure `npm run ampx:sandbox` finished step 3 without Docker errors and wrote `web/src/amplify_outputs.json`.
 - **Docker build fails on Apple Silicon (`arm64`):** `state_machines.ts` pins `Platform.LINUX_AMD64` (`linux/amd64`) to match AWS Lambda x86_64. Enable Rosetta / QEMU emulation in Docker Desktop settings.
 - **Want to run completely offline/local without AWS?** Set `VITE_BACKEND=local` (or delete `web/src/amplify_outputs.json`), start `uvicorn seating_core.api_server:app --port 8010`, and start `npm run dev --prefix web`.
+
+## Demo timeout diagnosis and deployment
+
+The deployed frontend asset index-CaSpaU9c.js used a 120-second wait. The old
+client retried failed reads silently. The owner-authorized SolveRun model also
+received direct DynamoDB puts without owner after StartExecution. Both missing
+access and a racing put could conceal a terminal state. Confirm the failed run
+from execution history before attributing the incident to either.
+
+The startup handlers now write the owner-scoped record before starting Standard
+workflows. Direct DynamoDB writes do not publish AppSync subscriptions. The UI
+therefore reads SolveRun by ID immediately and every 1.8 seconds after a response.
+PENDING is displayed as QUEUED. Approval and relaxation waits require human action.
+A 120-second browser deadline reports the last status and read error. It does
+not cancel a workflow or mark a live execution failed. Task catches record FAILED.
+An EventBridge rule also handles execution failure, abort and timeout. Delivery
+is best effort. Check the event lock and execution if a run stalls before launch.
+
+The solve and repair containers use 6144 MB and 90 seconds. CP-SAT uses seed 42,
+four workers and a 15-second cloud budget per solve. Multiple repair levels,
+container startup, validation and storage add time. Time-limited runs can vary.
+The precomputed version comes from validated local Winter Hall plan-abd70771.
+The seed Lambda checks guest IDs and hard rules, writes latest/problem.json and
+latest/plan.json, and the seed mutation persists PlanVersion 1. Existing plans
+are preserved. A legacy empty demo gets a separate account-specific event.
+Use an isolated test account for verification. Do not reset a live event.
+
+### Read-only incident evidence
+
+In the Amplify console select app d6n9n36f9kpdf, Hosting, the demo domain and
+its connected backend branch. Confirm the region, commit and deployment job ID.
+In that region open Step Functions, State machines, shaadi-solve-workflow and
+shaadi-late-rsvp-repair-workflow, Executions. For the latest runs and matching
+run ID record name, status, start/end UTC, duration and the failed state's
+Error and redacted Cause. In the Lambda console follow the task's function ARN,
+Configuration, General configuration and copy memory and timeout. Under Monitor,
+View CloudWatch logs, find the same interval and supply request ID, REPORT
+duration, init time, max memory, solver status, solver wall time and redacted
+error text. In DynamoDB Explore items inspect SolveRun by id for status, stage,
+updatedAt, errorMessage and whether owner exists. Compare Event.activeRunId.
+Never paste task tokens, cookies, keys, full payloads or guest details.
+
+### Release gate
+
+After approval only, verify the actual connected branch and remote history.
+The repository currently advertises main and no demo branch. If demo is
+connected to main, commit reviewed files and use git push origin HEAD:main.
+For a separate demo backend use a Docker-enabled authenticated runner from
+the repo root with the approved commit:
+
+    npm ci
+    npx ampx pipeline-deploy --branch demo --app-id d6n9n36f9kpdf --outputs-out-dir web/src
+    npm ci --prefix web
+    npm run build --prefix web
+
+Publish web/dist through the confirmed Amplify Hosting branch. The pipeline
+command only deploys backend resources. amplify.yml runs the backend and frontend
+steps on a connected build with Docker available. A personal sandbox does not
+update this deployment. Do not commit generated outputs or credentials.
+
+At the deployed URL check precomputed baseline, 400 assignments and no initial
+startSolve. Add four, cancel that family, then close T03. Stop at first failure.
+Record run ID, status, added/moved/removed, mandatory violations, elapsed browser
+time and Step Functions start-to-finish duration for each operation. T03 uses
+the solve workflow with the closure repair strategy. Never substitute local
+solver wall time for either deployed timing.

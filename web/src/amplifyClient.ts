@@ -119,7 +119,7 @@ export interface ExportDownloadResult {
 export interface FullAppState {
   problem: SeatingProblem;
   derivedTables: TableDerived[];
-  activePlan: SeatingPlan | null;
+  activePlan: (SeatingPlan & { precomputedBaseline?: boolean }) | null;
   versions: SeatingPlan[];
   pendingRepair: SeatingPlan | null;
   pendingDiagnosis: any | null;
@@ -329,13 +329,21 @@ async function fetchCloudContext(preferredEventId?: string): Promise<CloudContex
   }
   let events = eventsRes.data || [];
 
-  if (events.length === 0) {
+  // Preserve older demos and any unsaved edits. Seed a separate event for a legacy
+  // demo with no plan, once per signed-in owner.
+  const previous = preferredEventId || localStorage.getItem(ACTIVE_EVENT_STORAGE_KEY);
+  const legacy = events.find(e => e.id === "demo-winter-hall-56" && !e.activeVersion);
+  let freshId: string | undefined;
+  if (!events.length || (legacy && (!previous || previous === legacy.id))) {
     const viewerOnly = await isCurrentUserViewerOnly();
     if (!viewerOnly) {
-      if (!_autoSeedPromise) {
+      const sub = (await fetchAuthSession()).tokens?.idToken?.payload.sub;
+      if (!sub) throw new Error("Sign in to create a cloud demo.");
+      freshId = "winter-baseline-" + sub;
+      if (!events.some(e => e.id === freshId) && !_autoSeedPromise) {
         _autoSeedPromise = (async () => {
           const seedRes = await client.mutations.seedDemoEvent({
-            eventId: "demo-winter-hall-56",
+            eventId: freshId,
             eventName: "Winter Hall · 400 guest demo",
           });
           if (seedRes.errors?.length) {
@@ -375,7 +383,7 @@ async function fetchCloudContext(preferredEventId?: string): Promise<CloudContex
     };
   }
 
-  const savedId = preferredEventId || localStorage.getItem(ACTIVE_EVENT_STORAGE_KEY);
+  const savedId = freshId || preferredEventId || localStorage.getItem(ACTIVE_EVENT_STORAGE_KEY);
   const selectedEvent = events.find((e) => e.id === savedId) || events[0];
   localStorage.setItem(ACTIVE_EVENT_STORAGE_KEY, selectedEvent.id);
 
@@ -425,6 +433,8 @@ async function fetchCloudContext(preferredEventId?: string): Promise<CloudContex
         lowMobility: Boolean(g.lowMobility),
         infant: Boolean(g.infant),
         coldSensitive: Boolean(g.coldSensitive),
+        prefersWarm: Boolean(g.prefersWarm),
+        needsConfirmedByOrganizer: Boolean(g.needsConfirmedByOrganizer),
         needsRestroomAccess: Boolean(g.needsRestroomAccess),
         isParent: Boolean(g.isParent),
         meal: g.meal || "VEG",
@@ -472,10 +482,11 @@ async function fetchCloudContext(preferredEventId?: string): Promise<CloudContex
         source: (pv.source as SeatingPlan["source"]) || "SOLVE",
         engine: "CpSatEngine",
         weightProfile: "balanced",
-        status: hardCount === 0 ? "OPTIMAL" : "INFEASIBLE",
+        precomputedBaseline: Boolean((sb as any).baseline),
+        status: hardCount ? "INFEASIBLE" : ((sb as any).status || "FEASIBLE"),
         wallTimeSeconds: Number((sb as any).wallTimeSeconds ?? 0),
-        warmRequestLowerBound: 0,
-        warmRequestsUnmet: 0,
+        warmRequestLowerBound: Number((sb as any).warmRequestLowerBound ?? 0),
+        warmRequestsUnmet: Number((sb as any).warmRequestsUnmet ?? 0),
         assignments: safeJson(pv.assignmentsJson, {}),
         derivedTables: derivedTables.map((d) => ({
           id: d.id,
@@ -575,62 +586,56 @@ async function fetchCloudContext(preferredEventId?: string): Promise<CloudContex
   };
 }
 
+export type RunProgress = { runId: string; status: string; seconds: number; detail: string };
+
 async function waitForRunSettlement(eventId: string, runId: string, timeoutMs = 120_000): Promise<void> {
   const client = cloudClient();
-  const terminal = new Set(["SUCCEEDED", "WAITING_APPROVAL", "WAITING_RELAXATION", "FAILED"]);
   const started = Date.now();
-
+  let status = "Checking status", detail = "";
+  const publish = () => window.dispatchEvent(new CustomEvent<RunProgress>("baithak-run", {
+    detail: { runId, status, seconds: Math.floor((Date.now() - started) / 1000), detail },
+  }));
   await new Promise<void>((resolve, reject) => {
-    let settled = false;
-    let timer: ReturnType<typeof setInterval> | null = null;
-    const finish = (err?: Error) => {
-      if (settled) return;
-      settled = true;
-      sub.unsubscribe();
-      if (timer) clearInterval(timer);
-      if (err) reject(err);
+    let done = false;
+    let next: ReturnType<typeof setTimeout>;
+    const clock = setInterval(publish, 1000);
+    function finish(error?: string) {
+      done = true;
+      clearInterval(clock);
+      clearTimeout(deadline);
+      clearTimeout(next);
+      publish();
+      if (error) reject(new Error(error));
       else resolve();
-    };
-
-    const sub = client.models.SolveRun.observeQuery({
-      filter: { id: { eq: runId } },
-    }).subscribe({
-      next: ({ items }) => {
-        const run = items[0];
-        if (!run) return;
-        if (run.status === "FAILED") {
-          finish(new Error(run.errorMessage || "Workflow run failed"));
-          return;
-        }
-        if (run.status && terminal.has(run.status)) {
-          finish();
-        }
-      },
-    });
-
-    timer = setInterval(async () => {
-      if (Date.now() - started > timeoutMs) {
-        finish(new Error(`Timed out waiting for run ${runId}`));
-        return;
-      }
+    }
+    const deadline = setTimeout(() => finish(
+      `Run ${runId} • last status ${status} after ${timeoutMs / 1000}s. ${detail || "Refresh to check progress. The workflow may still be running."}`
+    ), timeoutMs);
+    async function poll() {
       try {
-        const r = await client.models.SolveRun.get({ id: runId });
-        const status = r.data?.status;
-        if (status === "FAILED") {
-          finish(new Error(r.data?.errorMessage || `Run ${runId} failed`));
-        } else if (status && terminal.has(status)) {
-          finish();
-        } else {
-          // Ensure event hasn't quietly released lock while SolveRun lagged
-          const evt = await client.models.Event.get({ id: eventId });
-          if (evt.data && !evt.data.activeRunId && Date.now() - started > 5000 && status) {
-            if (status !== "PENDING" && status !== "RUNNING") finish();
-          }
+        const r = await client.models.SolveRun.get({ id: runId }, {
+          selectionSet: ["id", "eventId", "status", "stage", "errorMessage"],
+        });
+        if (done) return;
+        const run = r.data;
+        if (r.errors?.length) detail = r.errors.map(e => e.message).join("; ");
+        else if (!run || run.eventId !== eventId) detail = "Run unavailable. Check event access.";
+        else {
+          status = run.status === "PENDING" ? "QUEUED" : run.status || "Checking status";
+          detail = run.errorMessage || run.stage;
+          if (status === "FAILED") return finish(run.errorMessage || "Workflow failed");
+          if (["SUCCEEDED", "WAITING_APPROVAL", "WAITING_RELAXATION"].includes(status)) return finish();
         }
-      } catch {
-        // retry on next tick
+      } catch (e) {
+        detail = e instanceof Error ? e.message : String(e);
       }
-    }, 1800);
+      if (!done) {
+        publish();
+        next = setTimeout(poll, 1800);
+      }
+    }
+    publish();
+    void poll();
   });
 }
 
@@ -802,6 +807,8 @@ const cloudApiClient: typeof localApiClient = {
             lowMobility: Boolean(g.lowMobility),
             infant: Boolean(g.infant),
             coldSensitive: Boolean(g.coldSensitive),
+            prefersWarm: Boolean(g.prefersWarm),
+            needsConfirmedByOrganizer: Boolean(g.needsConfirmedByOrganizer),
             needsRestroomAccess: Boolean(g.needsRestroomAccess),
             isParent: Boolean(g.isParent),
             meal: g.meal || "VEG",
